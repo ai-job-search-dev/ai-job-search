@@ -2,6 +2,8 @@
 
 Step-by-step instructions for getting the AI Job Search framework running.
 
+> **New to the Terminal and using a Mac?** Start with the simpler [Beginner Setup Guide for macOS](SETUP_MAC_BEGINNER.md).
+
 ## 1. Prerequisites
 
 ### Claude Code
