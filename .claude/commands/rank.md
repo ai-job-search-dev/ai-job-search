@@ -32,7 +32,7 @@ Never read `job_scraper/seen_jobs.json` into the conversation. It holds every jo
 python3 tools/rank_state.py candidates --limit 10          # add --all / --focus "<text>" per Step 0
 ```
 
-It applies the status filter (`new` and `unreachable`, or any status with `--all`), the tracker exclusion (any company+role already in `job_search_tracker.csv` is out of scope regardless of flags - it has been applied to or consciously tracked), the focus filter, and `--limit`, then prints one compact object per candidate (`key`, `title`, `company`, `url`, `portal`, `deadline`, `posted_date`, `employment_type`) plus the counts: `eligible`, `deferred` (eligible beyond the limit, kept at their current status so a later run continues the backlog), `excluded_by_tracker`.
+It applies the status filter (`new` and `unreachable`, or any status with `--all`), the tracker exclusion (any company+role already in `job_search_tracker.csv` is out of scope regardless of flags - it has been applied to or consciously tracked), the focus filter, and `--limit`, then prints one compact object per candidate (`key`, `title`, `company`, `url`, `portal`, `deadline`, `posted_date`, `employment_type`, and `prior_outcome` only when Step 3's rule 8 applies) plus the counts: `eligible`, `deferred` (eligible beyond the limit, kept at their current status so a later run continues the backlog), `excluded_by_tracker`.
 
 Before applying `--limit`, the helper orders eligible candidates by saved fit (high, medium, low, then missing or unknown) and keeps the saved order within each level.
 
@@ -124,6 +124,28 @@ Back in the main context, for each scored job:
    treated exactly like an absent one and reported once in the Step 5 summary with its
    portal.
 
+8. **Prior-application flag:** a candidate Step 1's `candidates` returned with a
+   `prior_outcome` (the most recent `job_search_tracker.csv` row at the same company: its
+   `company`, `status`, `role` and `date`) stays in the ranking but carries a visible ⚠
+   marker alongside the score, worded by the row's status:
+   - `rejected`: "⚠ rejected by Acme A/S - Strategy & Operations Manager, 2026-10-01".
+     Many employers apply a company-wide re-application cool-down, so say to check for one
+     before spending `/apply` effort.
+   - `applied`, `interview` or `offer`: "⚠ application in progress at Acme A/S - SOC Lead
+     (interview), 2026-10-01". `drafted`: say the documents are drafted but not sent.
+   - any other status: state it as recorded ("⚠ earlier application at Acme A/S - SOC
+     Lead, no_response, 2026-03-02").
+
+   Same treatment as a location, language or staleness FLAG, for the user to judge: a
+   signal, never a veto and never a score change. The company match ignores case,
+   punctuation, trailing legal forms (`A/S`, `GmbH`, `Ltd`, `Inc`, `AB`, `Group`, ...) and a
+   trailing country name, so `Acme` matches `Acme A/S`; it errs loose because a false match
+   only adds a marker, and the marker names the tracker's own spelling so the user can tell.
+   The company+role exclusion in Step 1 stays exact. It costs no fetch: the tool reads it
+   from the tracker it already loads for exclusion. `date` is the tracker row's `date`
+   (the submission date once `/outcome` moves a row off `drafted`); a `null` date is shown
+   as "date unknown", never guessed.
+
 Sort by overall score (descending), urgency as tiebreaker.
 
 ---
@@ -199,6 +221,7 @@ Rules for the presentation:
 
 - Every table and list (shortlist, below threshold, excluded, couldn't fetch, gave up) includes the posting URL as a clickable link - use the `url` in `apply`'s output (not the entry's key, which for some portals is a company+title composite rather than the URL), so this never requires an extra lookup. Never drop the link for brevity.
 - A shortlisted job with `language_gate: FLAG` gets a ⚠ marker next to its Title (same treatment as a location FLAG) and its `language_note` quoted in that job's "Why these ranked highest" writeup, so the language-level gap is visible without digging into the raw JSON.
+- A job carrying rule 8's `prior_outcome` gets a ⚠ marker next to its Title in whichever table it lands, and rule 8's status wording stated in its "Why these ranked highest" writeup (or next to its row below threshold), so a likely cool-down or an application already in at that company is visible before the user picks it.
 - A job whose `guard` is anything other than `clean` gets a ⚠ marker next to its Title in whichever table it lands, and the verdict line quoted in its "Why these ranked highest" writeup (or next to its row below threshold). It is a signal for the user to read the posting with care before `/apply`, never a veto.
 - Every claim traces to fetched posting text or the profile - no invented details.
 - Say explicitly that these are **triage scores from the posting text only**, and that `/apply` will re-evaluate with company research before anything is drafted.
