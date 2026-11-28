@@ -10,7 +10,7 @@ framework_version: 1.3.0
 
 If the candidate is not a citizen or permanent resident of the country they are applying in, run this first. It is a hard filter, not a scoring dimension, and it is separate from work-permit *timing*: timing asks "can they work the required hours yet?", eligibility asks "are they permitted to hold this job at all?". A candidate can pass timing and still be categorically excluded.
 
-The candidate's status comes from the **Work authorization** line in CLAUDE.md / `01-candidate-profile.md`, which `/setup` asks for. Use the entry for the posting's country; a single entry with no country named covers every country. If that entry says citizen or permanent resident with no sponsorship needed, skip this gate entirely: no verdict, no marker, nothing to report. A "citizen" entry for a different country never skips it, and if no entry covers the posting's country, run the gate. If the line is absent (a profile set up before the field existed), run this gate only when the profile states elsewhere that the candidate is not a citizen or permanent resident. If the line is still the `[YOUR_WORK_AUTHORIZATION]` placeholder, ask the user once before scoring rather than assuming either way. A candidate who answered that they need visa sponsorship now or in the future fails any posting that says it will not sponsor ("unable to sponsor", "must be authorized to work without sponsorship"), the same as a citizenship requirement below.
+The candidate's status comes from the **Work authorization** line in CLAUDE.md / `01-candidate-profile.md`, which `/setup` asks for. Each entry names a country; use the entry for the posting's country. If that entry says citizen or permanent resident with no sponsorship needed, skip this gate for that posting: no verdict, no marker, nothing to report. Only an entry that names the posting's country can skip the gate. An entry for a different country never does, and neither does a citizen or permanent-resident entry that names no country (written before entries named one): ask which country it covers. Ask the user once before scoring, rather than assuming either way, whenever the answer is not on the line: no entry covers the posting's country, the line is missing (a profile set up before the field existed, or after `/reset profile`), or it still holds the `[YOUR_WORK_AUTHORIZATION]` placeholder. Write the answer into the line in both CLAUDE.md and `01-candidate-profile.md`, adding a `### Work authorization` subsection with the line if it is not there (just before `### Education` in CLAUDE.md, just before `### Languages` in `01-candidate-profile.md`), so the next posting does not ask again. A candidate who answered that they need visa sponsorship now or in the future fails any posting that says it will not sponsor ("unable to sponsor", "must be authorized to work without sponsorship"), the same as a citizenship requirement below.
 
 Read the posting's eligibility / work rights / "who can apply" section **verbatim** and classify:
 
@@ -28,9 +28,13 @@ Read the posting's eligibility / work rights / "who can apply" section **verbati
 
 **Report an eligibility failure to the user with the quoted source** rather than silently dropping the role. They may know something about their own status that the profile does not record.
 
-If the candidate's permit also constrains *hours* or *start date* (a student visa with a term-time cap, a permit that begins on graduation), record that as a second gate under this section during `/setup`, with the specific dates. Do not merge it with the eligibility question above — they fail for different reasons and need different answers.
-
 A role that fails this gate is not scored and not drafted. Everything below applies only to roles that pass it.
+
+### Permit timing gate
+
+Some permits limit *hours* or *start date* (a student visa with a term-time cap, a permit that begins on graduation). Check those here, separately from the eligibility question above: they fail for different reasons and need different answers. `/setup` Step 3.4 writes the limits into the line below, replacing its value rather than adding another block, and `/reset profile` restores the placeholder. While the line holds the placeholder, the candidate has no recorded limits: skip this check. Otherwise compare the posting's hours and start date against the limits before scoring, and report a clash to the user with both dates quoted.
+
+- **Permit limits:** [YOUR_PERMIT_TIMING_LIMITS]
 
 ## Language Gate — run before scoring
 

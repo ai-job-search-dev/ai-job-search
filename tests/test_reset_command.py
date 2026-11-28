@@ -419,5 +419,48 @@ class TestResetTargetsTheHeadingsTheShippedFilesHave(unittest.TestCase):
                 block = step[block_start: step.index("```", block_start)]
                 self.assertIn(anchor, block, f"the replacement for {filename} must keep the heading {anchor!r}")
 
+
+class TestResetRestoresEveryJobEvaluationValue(unittest.TestCase):
+    """/reset profile must restore every value /setup writes into 04-job-evaluation.md.
+
+    /setup Step 3.4 started writing the candidate's permit hours and start-date
+    limits into the Eligibility Gate section, but reset.md restores only the
+    values in its table for that file - so visa dates survived a reset that
+    reported the profile blank, and a second /setup run added a second block.
+    The permit limits now live on one fixed line that /setup replaces and
+    /reset restores. The token set is derived from the shipped file, so a new
+    personalized value in 04 fails here until /reset covers it.
+    """
+
+    def setUp(self):
+        self.reset = RESET.read_text(encoding="utf-8")
+        self.instruction = section(self.reset, "**For `04-job-evaluation.md`**", "**For `05-cv-templates.md`**")
+        self.evaluation = (SKILL_DIR / "04-job-evaluation.md").read_text(encoding="utf-8")
+
+    def test_reset_restores_every_shipped_placeholder(self):
+        if not is_upstream_checkout():
+            self.skipTest("on a fork, 04-job-evaluation.md holds the user's values, not the shipped tokens")
+        # Tokens quoted in backticks are prose that names a token (for example
+        # the gate describing the Work authorization placeholder), not values.
+        unquoted = re.sub(r"`[^`]*`", "", self.evaluation)
+        tokens = sorted(set(re.findall(r"\[[A-Z][A-Z0-9_]+\]", unquoted)))
+        self.assertIn("[YOUR_PERMIT_TIMING_LIMITS]", tokens)
+        missing = [token for token in tokens if token not in self.instruction]
+        self.assertEqual(missing, [], f"/setup personalizes these 04-job-evaluation.md values, but /reset never restores them: {missing}")
+
+    def test_permit_limits_live_on_one_fixed_line(self):
+        gate = section(self.evaluation, "## Eligibility Gate", "## Language Gate")
+        self.assertIn("### Permit timing gate", gate, "the permit limits need a fixed heading for /setup and /reset to find")
+        self.assertEqual(len(re.findall(r"^- \*\*Permit limits:\*\*", gate, re.M)), 1)
+        self.assertIn("`- **Permit limits:**`", self.instruction)
+        self.assertIn("[YOUR_PERMIT_TIMING_LIMITS]", self.instruction)
+
+    def test_setup_replaces_the_permit_line_instead_of_adding_a_block(self):
+        step = section(SETUP.read_text(encoding="utf-8"), "### 4. Update `04-job-evaluation.md`", "### 5. ")
+        self.assertIn("### Permit timing gate", step)
+        self.assertIn("**Permit limits:**", step)
+        self.assertIn("replacing its value", step)
+        self.assertNotIn("add a second gate", step)
+
 if __name__ == "__main__":
     unittest.main()

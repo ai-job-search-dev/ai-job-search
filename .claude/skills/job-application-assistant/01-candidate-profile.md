@@ -8,10 +8,6 @@ framework_version: 1.2.0
 <!-- After running /setup, all sections will be filled with your actual information -->
 
 ## Identity
-<!-- Work authorization: "Citizen or permanent resident; no sponsorship needed" if that holds in every
-country you apply in (the Eligibility Gate is then skipped). Otherwise your permit and your answer to
-"Will you now or in the future require visa sponsorship?", one entry per country. Read by the
-Eligibility Gate in 04-job-evaluation.md. -->
 - **Name:** [YOUR_NAME]
 - **Location:** [YOUR_ADDRESS]
 - **Phone:** [YOUR_PHONE]
@@ -19,8 +15,15 @@ Eligibility Gate in 04-job-evaluation.md. -->
 - **LinkedIn:** [YOUR_LINKEDIN_URL]
 - **GitHub:** [YOUR_GITHUB_URL]
 - **Status:** [YOUR_EMPLOYMENT_STATUS]
-- **Work authorization:** [YOUR_WORK_AUTHORIZATION]
 - **Constraints:** [YOUR_COMMUTE_OR_LOCATION_CONSTRAINTS]
+
+### Work authorization
+<!-- One entry per country you apply in, always naming the country, entries separated by "; ".
+"Denmark: citizen, no sponsorship needed" skips the Eligibility Gate for postings in Denmark only.
+Otherwise give your permit and your answer to "Will you now or in the future require visa sponsorship?",
+for example "United Kingdom: Graduate visa until 2027-06, requires sponsorship". Read by the Eligibility
+Gate in 04-job-evaluation.md; /setup asks. -->
+- **Work authorization:** [YOUR_WORK_AUTHORIZATION]
 
 ### Languages
 <!-- Every language you can work in professionally, with your honest level. Used by the
