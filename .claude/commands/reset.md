@@ -162,6 +162,7 @@ Every skill file under `.claude/skills/job-application-assistant/` opens with a 
 ## Identity
 
 ### Work authorization
+- **Work authorization:** [YOUR_WORK_AUTHORIZATION]
 
 ### Languages
 

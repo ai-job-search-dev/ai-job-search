@@ -447,19 +447,39 @@ class TestResetRestoresEveryJobEvaluationValue(unittest.TestCase):
         self.assertIn("[YOUR_PERMIT_TIMING_LIMITS]", tokens)
         missing = [token for token in tokens if token not in self.instruction]
         self.assertEqual(missing, [], f"/setup personalizes these 04-job-evaluation.md values, but /reset never restores them: {missing}")
+        # Each token must sit in the table row for its own line: a token listed
+        # against the wrong label would pass the check above while /reset left
+        # the real line holding the candidate's value.
+        rows = [
+            [cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in self.instruction.splitlines()
+            if line.startswith("| ") and "`[" in line
+        ]
+        mismapped = []
+        for line in unquoted.splitlines():
+            for token in re.findall(r"\[[A-Z][A-Z0-9_]+\]", line):
+                label = line[: line.index(token)].strip()
+                if label.startswith("- "):
+                    label = label[2:].strip()
+                if not label or label == "-":
+                    continue  # bare bullets (the career goals) have no label to match
+                if not any(label in row[0] and token in row[-1] for row in rows):
+                    mismapped.append(f"{label} {token}")
+        self.assertEqual(mismapped, [], f"/reset's 04-job-evaluation.md table does not map these lines to their own tokens: {mismapped}")
 
     def test_permit_limits_live_on_one_fixed_line(self):
         gate = section(self.evaluation, "## Eligibility Gate", "## Language Gate")
         self.assertIn("### Permit timing gate", gate, "the permit limits need a fixed heading for /setup and /reset to find")
         self.assertEqual(len(re.findall(r"^- \*\*Permit limits:\*\*", gate, re.M)), 1)
-        self.assertIn("`- **Permit limits:**`", self.instruction)
-        self.assertIn("[YOUR_PERMIT_TIMING_LIMITS]", self.instruction)
+        row = next((line for line in self.instruction.splitlines() if "`- **Permit limits:**`" in line), "")
+        self.assertIn("[YOUR_PERMIT_TIMING_LIMITS]", row, "/reset's table must map the Permit limits line to its own token")
 
     def test_setup_replaces_the_permit_line_instead_of_adding_a_block(self):
         step = section(SETUP.read_text(encoding="utf-8"), "### 4. Update `04-job-evaluation.md`", "### 5. ")
         self.assertIn("### Permit timing gate", step)
         self.assertIn("**Permit limits:**", step)
-        self.assertIn("replacing its value", step)
+        self.assertIn("replace the value", step)
+        self.assertIn("[YOUR_PERMIT_TIMING_LIMITS]", step, "a run with no limits must restore the placeholder, not keep old limits")
         self.assertNotIn("add a second gate", step)
 
 if __name__ == "__main__":
