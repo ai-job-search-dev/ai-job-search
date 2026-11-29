@@ -29,7 +29,8 @@ Nothing here fetches a posting or judges a fit. Scoring stays with the model;
 this only removes the state file from the conversation.
 
 Usage:
-  python3 tools/rank_state.py candidates [--all] [--focus TEXT] [--limit N]
+  python3 tools/rank_state.py candidates [--all] [--focus TEXT] [--limit N] [--triage-window M]
+    With --triage-window, require 1 <= N <= M <= 100.
   python3 tools/rank_state.py sweep [--write] [--exclude KEY,KEY]
   python3 tools/rank_state.py apply --results results.json [--dry-run] [--now ISO-DATETIME]
 
@@ -225,6 +226,8 @@ def cmd_candidates(args) -> int:
         if window is not None:
             for field in ("location", "employment_type", "fit", "screening_note"):
                 value = entry.get(field)
+                if field == "location" and value in GATE_VERDICTS:
+                    continue
                 if isinstance(value, str) and value.strip():
                     row[field] = " ".join(value[:480].split())[:240]
         selected.append(row)

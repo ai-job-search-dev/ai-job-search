@@ -117,6 +117,20 @@ class Candidates(RankStateCase):
         self.assertEqual(out["deferred"], 2)
         self.assertEqual(self.read_state()["third"]["status"], "new")
 
+    def test_triage_window_omits_legacy_location_verdicts(self):
+        self.write_state({
+            **{verdict: entry(title=verdict, status="ranked", location=verdict)
+               for verdict in ("PASS", "FAIL", "FLAG")},
+            "current": entry(title="Current role", location="Remote", location_verdict="FLAG"),
+        })
+        out = self.run_tool("candidates", "--all", "--limit", "2", "--triage-window", "4",
+                            "--tracker", str(self.tmp / "none.csv"))
+        cards = {row["key"]: row for row in out["selected"]}
+        for verdict in ("PASS", "FAIL", "FLAG"):
+            self.assertNotIn("location", cards[verdict])
+        self.assertEqual(cards["current"]["location"], "Remote")
+        self.assertEqual(self.read_state()["FAIL"]["location"], "FAIL")
+
     def test_triage_window_requires_a_bounded_review_budget(self):
         self.write_state({"a": entry()})
         for limit, window in (("0", "5"), ("5", "4"), ("5", "101")):
