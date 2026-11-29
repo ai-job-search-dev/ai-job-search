@@ -94,6 +94,41 @@ class Candidates(RankStateCase):
             "the user has to know a re-run continues it",
         )
 
+    def test_triage_window_returns_bounded_cards_separately_from_review_budget(self):
+        self.write_state({
+            "first": entry(location="Remote", fit="medium", employment_type="contract",
+                           screening_note="Useful evidence " * 100, description="whole posting"),
+            "second": entry(title="Other role"),
+            "third": entry(title="Later role"),
+            "skipped": entry(status="skipped"),
+        })
+        out = self.run_tool("candidates", "--limit", "1", "--triage-window", "2",
+                            "--tracker", str(self.tmp / "none.csv"))
+        first, second = out["selected"]
+        self.assertEqual([first["key"], second["key"]], ["first", "second"])
+        self.assertEqual(first["fit"], "medium")
+        self.assertEqual(first["location"], "Remote")
+        self.assertEqual(first["employment_type"], "contract")
+        self.assertEqual(len(first["screening_note"]), 240)
+        self.assertNotIn("description", first)
+        self.assertNotIn("screening_note", second)
+        self.assertEqual(out["review_limit"], 1)
+        self.assertEqual(out["eligible"], 3)
+        self.assertEqual(out["deferred"], 2)
+        self.assertEqual(self.read_state()["third"]["status"], "new")
+
+    def test_triage_window_requires_a_bounded_review_budget(self):
+        self.write_state({"a": entry()})
+        for limit, window in (("0", "5"), ("5", "4"), ("5", "101")):
+            with self.subTest(limit=limit, window=window):
+                proc = subprocess.run(
+                    [sys.executable, str(TOOL), "candidates", "--state", str(self.state),
+                     "--limit", limit, "--triage-window", window],
+                    capture_output=True, text=True, encoding="utf-8",
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("triage requires", proc.stderr)
+
     def test_limit_zero_means_no_cap(self):
         self.write_state({f"k{i}": entry(title=f"Role {i}") for i in range(15)})
         out = self.run_tool("candidates", "--limit", "0", "--tracker", str(self.tmp / "none.csv"))

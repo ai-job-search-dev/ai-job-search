@@ -183,10 +183,15 @@ def entry_location_verdict(entry: dict) -> str | None:
 
 
 def cmd_candidates(args) -> int:
+    window = args.triage_window
+    if window is not None and not 1 <= args.limit <= window <= 100:
+        sys.exit("rank_state: triage requires 1 <= --limit <= --triage-window <= 100")
     _, seen = load_state(args.state)
     excluded = tracker_pairs(args.tracker)
 
     selected, skipped_tracker = [], 0
+    eligible = 0
+    output_limit = window if window is not None else args.limit
     for key, entry in seen.items():
         status = entry.get("status")
         if args.all:
@@ -205,34 +210,36 @@ def cmd_candidates(args) -> int:
             ).lower()
             if args.focus.lower() not in haystack:
                 continue
-        selected.append(
-            {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "url": entry.get("url"),
-                "portal": entry.get("portal"),
-                "deadline": entry.get("deadline"),
-                "posted_date": entry.get("posted_date"),
-            }
-        )
+        eligible += 1
+        if output_limit > 0 and len(selected) >= output_limit:
+            continue
+        row = {
+            "key": key,
+            "title": entry.get("title"),
+            "company": entry.get("company"),
+            "url": entry.get("url"),
+            "portal": entry.get("portal"),
+            "deadline": entry.get("deadline"),
+            "posted_date": entry.get("posted_date"),
+        }
+        if window is not None:
+            for field in ("location", "employment_type", "fit", "screening_note"):
+                value = entry.get(field)
+                if isinstance(value, str) and value.strip():
+                    row[field] = " ".join(value[:480].split())[:240]
+        selected.append(row)
 
-    eligible = len(selected)
-    if args.limit > 0:
-        selected = selected[: args.limit]
-    print(
-        json.dumps(
-            {
-                "eligible": eligible,
-                "selected": selected,
-                "deferred": max(0, eligible - len(selected)),
-                "excluded_by_tracker": skipped_tracker,
-                "total_entries": len(seen),
-            },
-            indent=2,
-            ensure_ascii=False,
-        )
-    )
+    review_limit = min(eligible, args.limit) if args.limit > 0 else eligible
+    output = {
+        "eligible": eligible,
+        "selected": selected,
+        "deferred": eligible - review_limit,
+        "excluded_by_tracker": skipped_tracker,
+        "total_entries": len(seen),
+    }
+    if window is not None:
+        output["review_limit"] = review_limit
+    print(json.dumps(output, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -548,6 +555,7 @@ def main() -> int:
     cand.add_argument("--all", action="store_true", help="include every non-skipped status")
     cand.add_argument("--focus", help="substring filter over title, company and stored fit notes")
     cand.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="0 for no cap")
+    cand.add_argument("--triage-window", type=int, help="show up to this many compact cards before choosing --limit jobs")
     cand.set_defaults(func=cmd_candidates)
 
     sweep = sub.add_parser("sweep", parents=[common], help="rule 6's expiry pass, no fetch")
