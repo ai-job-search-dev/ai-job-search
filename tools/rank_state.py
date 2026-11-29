@@ -222,9 +222,10 @@ def cmd_candidates(args) -> int:
             "portal": entry.get("portal"),
             "deadline": entry.get("deadline"),
             "posted_date": entry.get("posted_date"),
+            "employment_type": entry.get("employment_type"),
         }
         if window is not None:
-            for field in ("location", "employment_type", "fit", "screening_note"):
+            for field in ("location", "fit", "screening_note"):
                 value = entry.get(field)
                 if field == "location" and value in GATE_VERDICTS:
                     continue
@@ -495,6 +496,7 @@ def cmd_apply(args) -> int:
                 "language_note": entry.get("language_note"),
                 "deadline": entry.get("deadline"),
                 "posted_date": entry.get("posted_date"),
+                "employment_type": entry.get("employment_type"),
                 "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
                 "strengths": entry.get("strengths", []),
                 "gaps": entry.get("gaps", []),
