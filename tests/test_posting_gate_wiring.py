@@ -121,6 +121,8 @@ class RefusedVerdictWiring(unittest.TestCase):
             with self.subTest(caller=path.name):
                 self.assertIn("`unreachable`", line)
                 self.assertIn("never as scored", line)
+                # A ⚠ from any failed rung must survive an all-fail run too.
+                self.assertRegex(line, r"⚠ verdict line is the `fetch_error`")
 
     def test_apply_never_evaluates_an_empty_posting(self):
         text = APPLY.read_text(encoding="utf-8")
