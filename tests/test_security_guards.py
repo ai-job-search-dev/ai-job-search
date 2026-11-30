@@ -1285,6 +1285,8 @@ class LocalNegationsTests(GuardRepoFixture):
         "!documents/cv/*",
         "!.claude/skills/example/**",
         "!**/seen_jobs.json",
+        # A middle `/**/` is zero OR MORE folders: x/a/job_scraper/seen_jobs.json.
+        "!/x/**/seen_jobs.json",
         "!.env*",
         "!leads/**",
         "!fork-notes.md",
@@ -1432,14 +1434,8 @@ class LocalNegationsTests(GuardRepoFixture):
         self.assertFalse(security_guards.LOCAL_NEGATIONS_FILE.exists())
 
 
-class PatternOverlapAgreesWithGitTests(unittest.TestCase):
-    """Every refusal of a fork-local negation names a path; git must agree on it.
-
-    For each refused negation, the example path the guard reports (or a file
-    inside it, when it is a folder) is ignored by the required rules alone and
-    stops being ignored once the negation follows them - checked with real
-    `git check-ignore`, so the pattern matcher is held to git's own semantics.
-    """
+class GitIgnoreRepoCase(unittest.TestCase):
+    """A temporary git repo for asking `git check-ignore` about the required rules."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -1462,6 +1458,16 @@ class PatternOverlapAgreesWithGitTests(unittest.TestCase):
             capture_output=True,
         )
         return result.returncode == 0
+
+
+class PatternOverlapAgreesWithGitTests(GitIgnoreRepoCase):
+    """Every refusal of a fork-local negation names a path; git must agree on it.
+
+    For each refused negation, the example path the guard reports (or a file
+    inside it, when it is a folder) is ignored by the required rules alone and
+    stops being ignored once the negation follows them - checked with real
+    `git check-ignore`, so the pattern matcher is held to git's own semantics.
+    """
 
     def test_every_refusal_is_a_path_git_reincludes(self):
         refused = LocalNegationsTests.WILDCARD_REFUSED + (
@@ -1486,7 +1492,7 @@ class PatternOverlapAgreesWithGitTests(unittest.TestCase):
                 self.assertTrue(agrees, f"{negation}: git does not re-include {example!r}")
 
 
-class AllowedNegationsAreHarmlessInGitTests(PatternOverlapAgreesWithGitTests):
+class AllowedNegationsAreHarmlessInGitTests(GitIgnoreRepoCase):
     """The direction that leaks: a negation the guard allows must not re-include
     a personal-data path in git, except a named path inside a folder a required
     rule ignores recursively (`!/documents/cv/notes.md`), which is what the file
@@ -1497,7 +1503,7 @@ class AllowedNegationsAreHarmlessInGitTests(PatternOverlapAgreesWithGitTests):
 
     DIRS = ("", "cv/", "cover_letters/", "documents/cv/", "documents/applications/acme/",
             "reports/", "company_research/", ".claude/", ".claude/skills/job-scraper/job_scraper/",
-            "job_scraper/", "leads/", "sub/deeper/")
+            "job_scraper/", "leads/", "sub/deeper/", "x/a/job_scraper/")
     NAMES = ("main_acme", "cover_acme", "seen_jobs", "salary_data", "job_search_tracker",
              "settings.local", ".env", ".env.local", "Ørsted", "-x", "notes")
     EXTENSIONS = ("", ".tex", ".pdf", ".json", ".csv", ".md", ".png", ".log")
@@ -1519,7 +1525,7 @@ class AllowedNegationsAreHarmlessInGitTests(PatternOverlapAgreesWithGitTests):
         rng = random.Random(910)
         paths = sorted({d + n + e for d in self.DIRS for n in self.NAMES for e in self.EXTENSIONS})
         base = self.check_ignore(self.required, paths)
-        recursive_only = [r for r in self.required if not r.endswith("/**")]
+        non_recursive = [r for r in self.required if not r.endswith("/**")]
         checked = 0
         for _ in range(400):
             negation = "/".join(
@@ -1538,7 +1544,7 @@ class AllowedNegationsAreHarmlessInGitTests(PatternOverlapAgreesWithGitTests):
             named = negation.strip("/")
             by_design = {p for p in leaked if p == named or p.startswith(named + "/")}
             if leaked and leaked == by_design and security_guards._is_literal_path(negation):
-                if not by_design & self.check_ignore(recursive_only, sorted(by_design)):
+                if not by_design & self.check_ignore(non_recursive, sorted(by_design)):
                     continue
             with self.subTest(negation=negation):
                 self.assertFalse(leaked, f"!{negation} re-includes {sorted(leaked)[:3]}")
