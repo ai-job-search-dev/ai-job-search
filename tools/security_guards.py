@@ -64,7 +64,6 @@ Checks:
 Stdlib only. Exit 0 on success, 1 with a failure list otherwise.
 """
 
-import itertools
 import json
 import os
 import re
@@ -696,9 +695,17 @@ def load_local_negations() -> set[str]:
                 "(`!documents/applications/notes.md`), never a file or folder a required "
                 "rule itself names."
             )
-        elif kind == "complex":
+        elif kind == "syntax":
             errors.append(
-                f".github/security-guards-local.txt:{number}: {line[:60]!r}... is too long or "
+                f".github/security-guards-local.txt:{number}: {line!r} uses a backslash, a "
+                "[class] or `***`, which this check does not read (git's matcher reads them "
+                "in ways that are easy to get wrong). List each of your own files by its "
+                "path from the repo root instead (`!/leads/.gitkeep`)."
+            )
+        elif kind == "complex":
+            shown = repr(line) if len(line) <= 60 else repr(line[:60]) + "..."
+            errors.append(
+                f".github/security-guards-local.txt:{number}: {shown} is too long or "
                 "has too many `**` segments to compare with the required personal-data rules. "
                 "List each of your own files by its path from the repo root instead "
                 "(`!/leads/.gitkeep`)."
@@ -720,29 +727,33 @@ def _local_negation_problem(pattern: str) -> tuple[str, list[tuple[str, str]]] |
     Text comparison cannot see `!**/job_search_tracker.csv`, `!*.png` or `!*` as
     re-including what a required rule ignores, so the patterns are compared as
     patterns:
-    - "pattern": a wildcard, or no slash (so it matches at any depth), and some
-      path matches both it and a required rule; up to three (example, rule) pairs;
+    - "syntax": a backslash, a [class] or a run of three or more stars. git's
+      matcher reads each in ways that are easy to get wrong (an escaped `/` is a
+      separator, `[!]]` and `[[:alpha:]]` are classes, `***` is `**`), and no fork
+      needs one to name its own files, so the line is refused unread;
+    - "complex": too long, or too many `**` segments (each `/**/` doubles the
+      comparison); refused unread for the same reason;
+    - "pattern": a wildcard (`*`, `**`, `?`), or no slash (so it matches at any
+      depth), and some path matches both it and a required rule; up to three
+      (example, rule) pairs;
     - "named": a path from the repo root with no wildcard names one file or
       folder, which is what this file is for, and is allowed inside a folder a
       required rule ignores recursively (`documents/applications/notes.md`), but
       not when a required rule covers that path by its own shape: a CV, the real
-      seen_jobs.json, a folder a rule ignores as a whole; one (path, rule) pair;
-    - "complex": too long, or too many `**` segments (each `/**/` doubles the
-      comparison); no fork needs either to name a file, so it is refused unread.
-    The pattern is read as git reads it: a backslash escapes the next character
-    and a [class] follows git's wildmatch (`]` first, an escaped `]`, ranges,
-    [:alpha:] and friends). Matching folds case, as Windows and macOS checkouts do.
+      seen_jobs.json, a folder a rule ignores as a whole; one (path, rule) pair.
+    Matching folds case, as Windows and macOS checkouts do.
     """
     while pattern.startswith("./"):
         pattern = "/" + pattern[2:]
+    if _BACKSLASH in pattern or "[" in pattern or "***" in pattern:
+        return ("syntax", [])
     if (
         len(pattern) > _MAX_NEGATION_LENGTH
         or pattern.split("/").count("**") > _MAX_DOUBLE_STAR_SEGMENTS
     ):
         return ("complex", [])
-    pattern, classes = _hide_classes(pattern)
-    if not classes and _is_literal_path(pattern):
-        path = _unescape(pattern).strip("/")
+    if _is_literal_path(pattern):
+        path = pattern.strip("/")
         here = _literal_tokens(path)
         below = _literal_tokens(path + "/" + _PROBE_NAME)
         for rule, variants in _REQUIRED_PATTERN_VARIANTS:
@@ -751,7 +762,7 @@ def _local_negation_problem(pattern: str) -> tuple[str, list[tuple[str, str]]] |
             ):
                 return ("named", [(path, rule)])
         return None
-    mine = _pattern_variants(pattern, classes)
+    mine = _pattern_variants(pattern)
     hits: list[tuple[str, str]] = []
     for rule, variants in _REQUIRED_PATTERN_VARIANTS:
         example = next(
@@ -764,9 +775,10 @@ def _local_negation_problem(pattern: str) -> tuple[str, list[tuple[str, str]]] |
     return ("pattern", hits) if hits else None
 
 
-# A .gitignore pattern as token sequences. A token is ("c", negated, chars, preferred)
-# for one character - a literal, `?` or a [class]; `/` only ever matches a literal
-# slash - or ("*", charset) for a run of characters: `*` stops at `/`, `**` does not.
+# A .gitignore pattern as token sequences, for the syntax the check reads:
+# literals, `?`, `*` and `**`. A token is ("c", negated, chars, preferred) for one
+# character - a literal or `?`; `/` only ever matches a literal slash - or
+# ("*", charset) for a run of characters: `*` stops at `/`, `**` does not.
 _BACKSLASH = chr(92)
 _PROBE_NAME = "securityguardsprobe"
 _MAX_NEGATION_LENGTH = 200
@@ -776,143 +788,11 @@ _NOT_SLASH = ("c", True, frozenset("/"), None)
 _ANYTHING = ("c", True, frozenset(), None)
 _STAR = ("*", _NOT_SLASH)
 _DOUBLE_STAR = ("*", _ANYTHING)
-# A [class] is lifted out of the pattern before it is split at `/` (a class may
-# hold one) and stands in it as one supplementary private-use character.
-_CLASS_MARK = 0xF0000
-_ASCII = [chr(code) for code in range(128)]
-_POSIX_CLASSES = {
-    "alnum": {c for c in _ASCII if c.isalnum()},
-    "alpha": {c for c in _ASCII if c.isalpha()},
-    "blank": {chr(9), " "},
-    "cntrl": {c for c in _ASCII if ord(c) < 32 or ord(c) == 127},
-    "digit": set("0123456789"),
-    "graph": {c for c in _ASCII if 32 < ord(c) < 127},
-    "lower": {c for c in _ASCII if c.islower()},
-    "print": {c for c in _ASCII if 32 <= ord(c) < 127},
-    "punct": {c for c in _ASCII if 32 < ord(c) < 127 and not c.isalnum()},
-    "space": {chr(code) for code in (9, 10, 11, 12, 13, 32)},
-    "upper": {c for c in _ASCII if c.isupper()},
-    "xdigit": set("0123456789abcdefABCDEF"),
-}
 
 
 def _is_literal_path(pattern: str) -> bool:
-    """No unescaped wildcard, and a slash before the end, so git anchors it."""
-    escaped = False
-    for ch in pattern:
-        if escaped:
-            escaped = False
-        elif ch == _BACKSLASH:
-            escaped = True
-        elif ch in "*?[":
-            return False
-    return "/" in pattern.rstrip("/")
-
-
-def _unescape(text: str) -> str:
-    """The characters git matches for a pattern with no wildcard (escapes removed)."""
-    out: list[str] = []
-    i = 0
-    while i < len(text):
-        if text[i] == _BACKSLASH:
-            i += 1
-        if i < len(text):
-            out.append(text[i])
-        i += 1
-    return "".join(out)
-
-
-def _hide_classes(pattern: str) -> tuple[str, dict[str, tuple]]:
-    """The pattern with each [class] replaced by a mark, and the mark's token."""
-    out: list[str] = []
-    classes: dict[str, tuple] = {}
-    i = 0
-    while i < len(pattern):
-        ch = pattern[i]
-        if ch == _BACKSLASH:
-            out.append(pattern[i : i + 2])
-            i += 2
-            continue
-        if ch == "[":
-            parsed = _parse_class(pattern, i)
-            if parsed is not None:
-                token, end = parsed
-                mark = chr(_CLASS_MARK + len(classes))
-                classes[mark] = token
-                out.append(mark)
-                i = end + 1
-                continue
-        out.append(ch)
-        i += 1
-    return "".join(out), classes
-
-
-def _parse_class(pattern: str, start: int) -> tuple[tuple, int] | None:
-    """The token for the [class] at `start` and the index of its `]`, as git's
-    wildmatch reads it; None when it never closes (git then matches nothing, and
-    reading the `[` as itself can only refuse more)."""
-    j = start + 1
-    negated = j < len(pattern) and pattern[j] in "!^"
-    if negated:
-        j += 1
-    chars: set[str] = set()
-    first_char = None
-    previous = None
-    anything = False
-    first = True
-    while j < len(pattern):
-        c = pattern[j]
-        if c == "]" and not first:
-            break
-        first = False
-        if c == _BACKSLASH:
-            j += 1
-            if j >= len(pattern):
-                return None
-            c = pattern[j]
-        elif c == "-" and previous is not None and j + 1 < len(pattern) and pattern[j + 1] != "]":
-            j += 1
-            high = pattern[j]
-            if high == _BACKSLASH:
-                j += 1
-                if j >= len(pattern):
-                    return None
-                high = pattern[j]
-            if ord(high) - ord(previous) > 0x3000:
-                anything = True
-            else:
-                chars.update(chr(code) for code in range(ord(previous), ord(high) + 1))
-            previous = None
-            j += 1
-            continue
-        elif c == "[" and pattern.startswith(":", j + 1):
-            end = pattern.find(":]", j + 2)
-            if end != -1:
-                members = _POSIX_CLASSES.get(pattern[j + 2 : end])
-                if members is None:
-                    anything = True  # git matches nothing; reading it as any is wider
-                else:
-                    chars |= members
-                previous = None
-                j = end + 2
-                continue
-        chars.add(c)
-        if first_char is None:
-            first_char = c
-        previous = c
-        j += 1
-    else:
-        return None
-    folded = {x for ch in chars for x in (ch.lower(), ch.upper())} - {"/"}
-    if anything:
-        token = _NOT_SLASH
-    elif negated:
-        token = ("c", True, frozenset(folded | {"/"}), None)
-    else:
-        # Prefer the first character as written, so an example path keeps the
-        # pattern's own case (`[v]` gives v, not V).
-        token = ("c", False, frozenset(folded), first_char)
-    return token, j
+    """No wildcard, and a slash before the end, so git anchors it."""
+    return not any(ch in pattern for ch in "*?[") and "/" in pattern.rstrip("/")
 
 
 def _char(ch: str) -> tuple:
@@ -923,15 +803,11 @@ def _literal_tokens(path: str) -> tuple:
     return tuple(_SLASH if ch == "/" else _char(ch) for ch in path)
 
 
-def _segment_tokens(segment: str, classes: dict[str, tuple]) -> list:
+def _segment_tokens(segment: str) -> list:
     tokens: list = []
     i = 0
     while i < len(segment):
         ch = segment[i]
-        if ch == _BACKSLASH and i + 1 < len(segment):
-            tokens.append(_char(segment[i + 1]))
-            i += 2
-            continue
         if ch == "*":
             run = i
             while i < len(segment) and segment[i] == "*":
@@ -941,17 +817,12 @@ def _segment_tokens(segment: str, classes: dict[str, tuple]) -> list:
             # run either, and the wider reading can only refuse more.
             tokens.append(_DOUBLE_STAR if i - run > 1 else _STAR)
             continue
-        if ch == "?":
-            tokens.append(_NOT_SLASH)
-        elif ch in classes:
-            tokens.append(classes[ch])
-        else:
-            tokens.append(_char(ch))
+        tokens.append(_NOT_SLASH if ch == "?" else _char(ch))
         i += 1
     return tokens
 
 
-def _pattern_variants(pattern: str, classes: dict[str, tuple] | None = None) -> list[tuple]:
+def _pattern_variants(pattern: str) -> list[tuple]:
     """The token sequences one .gitignore pattern matches paths with.
 
     `**` as a whole segment follows git: a leading `**/` is any folder or none, a
@@ -959,7 +830,6 @@ def _pattern_variants(pattern: str, classes: dict[str, tuple] | None = None) -> 
     pattern with no slash before its end matches at any depth. A trailing `/`
     (folders only) is treated as matching files too, which can only refuse more.
     """
-    classes = classes or {}
     body = pattern.rstrip("/")
     anchored = "/" in body
     segments = body.lstrip("/").split("/")
@@ -969,7 +839,7 @@ def _pattern_variants(pattern: str, classes: dict[str, tuple] | None = None) -> 
         if segment == "**":
             options = [[_DOUBLE_STAR]] if last else [[], [_DOUBLE_STAR, _SLASH]]
         else:
-            options = [_segment_tokens(segment, classes) + ([] if last else [_SLASH])]
+            options = [_segment_tokens(segment) + ([] if last else [_SLASH])]
         variants = [v + o for v in variants for o in options]
     if not anchored:
         variants += [[_DOUBLE_STAR, _SLASH] + v for v in variants]
@@ -987,16 +857,13 @@ def _meet(token: tuple, preferred_from: tuple) -> str | None:
     for ch in (pref_b, pref_a):
         if ch is not None and ok(ch):
             return ch
-    lower_first = lambda c: (c != c.lower(), c)  # noqa: E731
     if not neg_a:
-        candidates = iter(sorted(set_a, key=lower_first))
+        candidates = sorted(set_a, key=lambda c: (c != c.lower(), c))
     elif not neg_b:
-        candidates = iter(sorted(set_b, key=lower_first))
+        candidates = sorted(set_b, key=lambda c: (c != c.lower(), c))
     else:
-        # Both sides exclude a finite set, so some character is in neither: try
-        # plain ones first, then walk on (a class may exclude every letter).
-        plain = sorted(set(_PROBE_NAME) | set("0123456789"))
-        candidates = itertools.chain(plain, (chr(code) for code in range(0x21, 0x30000)))
+        # Both are `?` or a star's run: anything but `/` (and `/` itself for `**`).
+        candidates = sorted(set(_PROBE_NAME))
     return next((ch for ch in candidates if ok(ch)), None)
 
 
@@ -1049,7 +916,7 @@ def _overlap(a: tuple, b: tuple) -> str | None:
 
 
 _REQUIRED_PATTERN_VARIANTS = [
-    (rule, _pattern_variants(*_hide_classes(rule))) for rule in REQUIRED_IGNORE_RULES if not rule.startswith("!")
+    (rule, _pattern_variants(rule)) for rule in REQUIRED_IGNORE_RULES if not rule.startswith("!")
 ]
 
 
