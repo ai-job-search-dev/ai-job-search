@@ -794,8 +794,8 @@ def _segment_tokens(segment: str) -> list:
             while i < len(segment) and segment[i] == "*":
                 i += 1
             # `**` inside a segment ("documents**") is documented as a plain `*`,
-            # yet git 2.40 lets it cross `/`; taking the wider reading can only
-            # refuse more, never let a re-include through.
+            # as git 2.56 treats it, yet git 2.40 lets it cross `/`; a fork may
+            # run either, and the wider reading can only refuse more.
             tokens.append(_DOUBLE_STAR if i - run > 1 else _STAR)
             continue
         if ch == "?":
@@ -827,7 +827,9 @@ def _segment_tokens(segment: str) -> list:
                 if negated:
                     tokens.append(("c", True, frozenset(chars | {"/"}), None))
                 else:
-                    tokens.append(("c", False, frozenset(chars - {"/"}), None))
+                    # Prefer the first character as written, so an example path
+                    # keeps the pattern's own case (`[v]` gives v, not V).
+                    tokens.append(("c", False, frozenset(chars - {"/"}), body[0] if body else None))
                 i = close + 1
                 continue
         tokens.append(_char(ch))
@@ -876,7 +878,7 @@ def _meet(token: tuple, preferred_from: tuple) -> str | None:
         pool = set_b
     else:
         pool = set(_PROBE_NAME) | set("0123456789")
-    for ch in sorted(pool):
+    for ch in sorted(pool, key=lambda c: (c != c.lower(), c)):
         if ok(ch):
             return ch
     return None

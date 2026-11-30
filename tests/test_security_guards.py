@@ -1279,8 +1279,6 @@ class LocalNegationsTests(GuardRepoFixture):
         "!documents/cv/*",
         "!.claude/skills/example/**",
         "!**/seen_jobs.json",
-        # `**` inside a folder name crosses `/` in git 2.40 (found by fuzzing).
-        "!documents**/seen_jobs",
         "!.env*",
         "!leads/**",
         "!fork-notes.md",
@@ -1304,6 +1302,24 @@ class LocalNegationsTests(GuardRepoFixture):
             "!documents/applications/*/.gitkeep",
             "can re-include files that required personal-data rules ignore",
         )
+
+    def test_double_star_inside_a_folder_name_is_refused_whatever_the_git_version(self):
+        # The docs say `**` inside a name ("documents**") is a plain `*`, and git
+        # 2.56 agrees, but git 2.40 lets it cross `/` and re-include
+        # documents/cv/seen_jobs (found by fuzzing). A fork may run either, so the
+        # guard takes the wider reading; PatternOverlapAgreesWithGitTests leaves
+        # this one out because which paths git re-includes depends on its version.
+        self.assert_local_refused(
+            "!documents**/seen_jobs",
+            "can re-include files that required personal-data rules ignore",
+        )
+
+    def test_example_keeps_the_patterns_own_letters(self):
+        # Matching folds case (a Windows or macOS checkout does), but the example
+        # path is spelled as the negation writes it, so it also holds on a
+        # case-sensitive checkout: `[v]` gives .csv, not .csV.
+        result = self.assert_local_refused("!job_search_tracker.cs[v]", "can re-include files")
+        self.assertIn("job_search_tracker.csv'", result.stdout)
 
     def test_named_file_a_required_rule_covers_by_its_own_shape_is_refused(self):
         # A path with no wildcard names one file, but some of those files are
@@ -1375,11 +1391,14 @@ class PatternOverlapAgreesWithGitTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
-        subprocess.run(
-            ["git", "-C", str(self.root), "config", "core.excludesFile", ""],
-            check=True,
-            capture_output=True,
-        )
+        # No global excludes, and case-sensitive matching on every runner, so an
+        # example spelled in the wrong case fails here on Windows and macOS too.
+        for key, value in (("core.excludesFile", ""), ("core.ignorecase", "false")):
+            subprocess.run(
+                ["git", "-C", str(self.root), "config", key, value],
+                check=True,
+                capture_output=True,
+            )
         self.required = [r for r in security_guards.REQUIRED_IGNORE_RULES if not r.startswith("!")]
 
     def ignored(self, rules, path):
