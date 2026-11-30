@@ -1243,6 +1243,55 @@ class LocalNegationsTests(GuardRepoFixture):
         result = run_guards(self.root, self.FORK)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_glob_spelling_of_a_required_rule_is_refused(self):
+        # The text comparison above only sees spellings that fold to the rule
+        # itself. Each of these differs as text, yet git re-includes the files
+        # the required rule ignores (checked with `git check-ignore`).
+        # `.claude/skills/example` exists in the fixture tree, which is where a
+        # skill-relative **/job_scraper state file really lands.
+        for negation in (
+            "!**/job_search_tracker.csv",
+            "!job_search_tracker.cs[v]",
+            "!*_tracker.csv",
+            "!salary_data.jso[n]",
+            "!*",
+            "!*.json",
+            "!cv/main_*.tex",
+            "!documents/cv/*",
+            "!.claude/skills/example/**",
+            "!**/seen_jobs.json",
+            "!.env*",
+        ):
+            with self.subTest(negation=negation):
+                self.with_negation(negation)
+                self.write_local("# fork\n" + negation + "\n")
+                result = run_guards(self.root, self.FORK)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(
+                    "re-includes files a required personal-data ignore rule", result.stdout
+                )
+                self.assertIn("security-guards-local.txt:2", result.stdout)
+
+    def test_fork_negations_that_touch_no_required_rule_still_pass(self):
+        # Wildcards are fine when they stay clear of personal data: a fork's own
+        # directory, or placeholders inside an ignored personal-data directory.
+        for negation in ("!leads/**", "!documents/applications/*/.gitkeep"):
+            with self.subTest(negation=negation):
+                self.with_negation(negation)
+                self.write_local(negation + "\n")
+                result = run_guards(self.root, self.FORK)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_local_negations_fail_closed_without_git(self):
+        # The check needs git. Without it a negation cannot be verified, so it is
+        # refused rather than waved through on the text comparison alone.
+        self.with_negation("!leads/.gitkeep")
+        self.write_local("!leads/.gitkeep\n")
+        result = run_guards(self.root, self.FORK, PATH=str(self.root / "no-such-dir"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("could not run git", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_file_absent_means_no_change(self):
         self.write_gitignore(
             list(security_guards.REQUIRED_IGNORE_RULES)

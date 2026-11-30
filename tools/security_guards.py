@@ -69,6 +69,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -663,6 +664,7 @@ def load_local_negations() -> set[str]:
         errors.append(f".github/security-guards-local.txt: unreadable (must be UTF-8): {exc}")
         return set()
     extra: set[str] = set()
+    candidates: dict[int, str] = {}
     for number, line in enumerate(raw, start=1):
         line = line.strip()
         if not line or line.startswith("#"):
@@ -681,8 +683,104 @@ def load_local_negations() -> set[str]:
                 "its own tracked paths, never the rule that keeps personal data out of git."
             )
             continue
-        extra.add(line)
+        candidates[number] = line
+    if not candidates:
+        return extra
+    reincluded = _negations_reincluding_required_paths(candidates)
+    if reincluded is None:
+        errors.append(
+            ".github/security-guards-local.txt: could not run git to check its negations "
+            "against the required personal-data ignore rules, so none of them is allowed. "
+            "Install git (it is on every CI runner) and run the guard again."
+        )
+        return extra
+    for number, line in candidates.items():
+        hit = reincluded.get(number)
+        if hit is None:
+            extra.add(line)
+            continue
+        sample, rule = hit
+        errors.append(
+            f".github/security-guards-local.txt:{number}: {line!r} re-includes files a "
+            f"required personal-data ignore rule keeps out of git: git matches it to "
+            f"{sample!r}, which {rule!r} ignores. A fork may re-include its own tracked "
+            "paths, never files a required rule covers, however the pattern is spelled."
+        )
     return extra
+
+
+_PROBE = "securityguardsprobe"
+_PROBE_EXTENSIONS = ("pdf", "tex", "md", "json", "csv", "txt", "docx")
+
+
+def _required_rule_samples() -> dict[str, str]:
+    """{path: required rule} - concrete paths each REQUIRED_IGNORE_RULES rule ignores.
+
+    Every `*` is filled with a probe name, and a trailing `*` / `.*` is also filled
+    with common extensions, so a negation narrowed to one extension (`!cv/main_*.tex`)
+    still meets a sample. A `**/` rule gets a root sample plus one under every skill
+    directory, because skills resolve their state folders relative to themselves.
+    """
+    prefixes = [""]
+    for base in (".claude/skills", ".agents/skills"):
+        skills = ROOT / base
+        names = sorted(p.name for p in skills.iterdir() if p.is_dir()) if skills.is_dir() else []
+        prefixes += [f"{base}/{name}/" for name in names + [_PROBE]]
+    samples: dict[str, str] = {}
+    for rule in REQUIRED_IGNORE_RULES:
+        if rule.startswith("!"):
+            continue
+        form = rule + "*" if rule.endswith("/") else rule
+        forms = [p + form[3:] for p in prefixes] if form.startswith("**/") else [form]
+        for form in forms:
+            form = form.replace("**", "*")
+            variants = [form.replace("*", _PROBE)]
+            if form.endswith(".*"):
+                variants += [form[:-1].replace("*", _PROBE) + ext for ext in _PROBE_EXTENSIONS]
+            elif form.endswith("*"):
+                variants += [
+                    form[:-1].replace("*", _PROBE) + f"{_PROBE}.{ext}" for ext in _PROBE_EXTENSIONS
+                ]
+            for sample in variants:
+                samples.setdefault(sample, rule)
+    return samples
+
+
+def _negations_reincluding_required_paths(
+    candidates: dict[int, str],
+) -> dict[int, tuple[str, str]] | None:
+    """{line number: (sample path, required rule)} for each negation git matches to a
+    path a required rule ignores; None when git cannot be run.
+
+    Text comparison cannot see `!**/job_search_tracker.csv` or `!*` as cancelling a
+    required rule, so each negation's pattern goes, alone, into the .gitignore of a
+    throwaway repository and `git check-ignore` reports which samples it matches. The
+    user's global excludes file is switched off so it cannot add matches of its own.
+    """
+    samples = _required_rule_samples()
+    found: dict[int, tuple[str, str]] = {}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            git = ["git", "-c", "core.excludesFile=", "-C", tmp]
+            subprocess.run(git + ["init", "-q"], capture_output=True, check=True)
+            for number, line in candidates.items():
+                # Bytes, not text: text mode on Windows writes "\r\n", and git would
+                # then look for paths that end in a carriage return.
+                Path(tmp, ".gitignore").write_bytes((line[1:] + "\n").encode("utf-8"))
+                proc = subprocess.run(
+                    git + ["check-ignore", "--no-index", "-z", "--stdin"],
+                    input="\0".join(samples).encode("utf-8") + b"\0",
+                    capture_output=True,
+                )
+                if proc.returncode not in (0, 1):
+                    return None
+                out = proc.stdout.decode("utf-8", errors="replace").split("\0")
+                matched = [p for p in out if p in samples]
+                if matched:
+                    found[number] = (matched[0], samples[matched[0]])
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return found
 
 
 def check_local_negations_absent_upstream() -> None:
