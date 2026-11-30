@@ -354,7 +354,7 @@ If your fork keeps a tracked placeholder under a personal-data ignore rule (for 
 !leads/.gitkeep
 ```
 
-One negation per line; blank lines and `#` comments are ignored. The file can only *extend* the allowlist: any other line (a plain ignore rule, say) fails the guard, and a negation not listed here or in `ALLOWED_IGNORE_NEGATIONS` still fails. A negation that re-includes files a required personal-data rule ignores fails too, however it is spelled (`!job_search_tracker.csv`, `!**/job_search_tracker.csv`, `!*`): the guard asks `git check-ignore` which files each line matches, so it needs git installed. If the file is absent nothing changes. The upstream template never ships it, and the guard fails if it appears there (CI decides which side it is on from `GITHUB_REPOSITORY`).
+One negation per line; blank lines and `#` comments are ignored. The file can only *extend* the allowlist: any other line (a plain ignore rule, say) fails the guard, and a negation not listed here or in `ALLOWED_IGNORE_NEGATIONS` still fails. A negation that can re-include files a required personal-data rule ignores fails too, however it is spelled (`!job_search_tracker.csv`, `!**/job_search_tracker.csv`, `!*.png`, `!*`): the guard compares each line with the required rules as patterns. So name your own files by their path from the repo root (`!/leads/.gitkeep`). A named file inside an ignored personal-data folder, such as `!documents/applications/notes.md`, is allowed; a file a required rule names itself, such as `!cv/main_acme.tex`, is not. If the file is absent nothing changes. The upstream template never ships it, and the guard fails if it appears there (CI decides which side it is on from `GITHUB_REPOSITORY`).
 
 ## Troubleshooting
 

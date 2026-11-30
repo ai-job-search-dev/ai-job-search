@@ -1243,54 +1243,99 @@ class LocalNegationsTests(GuardRepoFixture):
         result = run_guards(self.root, self.FORK)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_glob_spelling_of_a_required_rule_is_refused(self):
-        # The text comparison above only sees spellings that fold to the rule
-        # itself. Each of these differs as text, yet git re-includes the files
-        # the required rule ignores (checked with `git check-ignore`).
-        # `.claude/skills/example` exists in the fixture tree, which is where a
-        # skill-relative **/job_scraper state file really lands.
+    def assert_local_refused(self, negation, phrase):
+        self.with_negation(negation)
+        self.write_local("# fork\n" + negation + "\n")
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(phrase, result.stdout)
+        self.assertIn("security-guards-local.txt:2", result.stdout)
+        return result
+
+    def assert_local_allowed(self, negation):
+        self.with_negation(negation)
+        self.write_local(negation + "\n")
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    # Patterns (a wildcard, or no slash, so they match at any depth) that can
+    # re-include a file a required rule ignores. The text comparison above only
+    # sees spellings that fold to the rule itself; each of these differs as text,
+    # and git re-includes the files (PatternOverlapAgreesWithGitTests checks the
+    # example path the guard prints). The image and LaTeX-build extensions are
+    # the ones a list of sample extensions missed (cubic on #910).
+    WILDCARD_REFUSED = (
+        "!**/job_search_tracker.csv",
+        "!job_search_tracker.cs[v]",
+        "!*_tracker.csv",
+        "!salary_data.jso[n]",
+        "!*",
+        "!*.json",
+        "!*.png",
+        "!*.jpg",
+        "!*.log",
+        "!*.aux",
+        "!cv/main_*.tex",
+        "!documents/cv/*",
+        "!.claude/skills/example/**",
+        "!**/seen_jobs.json",
+        # `**` inside a folder name crosses `/` in git 2.40 (found by fuzzing).
+        "!documents**/seen_jobs",
+        "!.env*",
+        "!leads/**",
+        "!fork-notes.md",
+        "!gmail_sync",
+    )
+
+    def test_pattern_that_can_reinclude_a_required_file_is_refused(self):
+        for negation in self.WILDCARD_REFUSED:
+            with self.subTest(negation=negation):
+                self.assert_local_refused(
+                    negation, "can re-include files that required personal-data rules ignore"
+                )
+
+    def test_pattern_overlap_is_refused_even_where_git_could_not_apply_it(self):
+        # Conservative on purpose: git cannot re-include a file inside a folder a
+        # rule excludes (documents/applications/** excludes documents/applications/x
+        # itself), so this negation is harmless in git, but the guard compares
+        # patterns and does not model folder exclusion. Refusing costs a fork
+        # nothing it needs; the reverse mistake would re-expose personal data.
+        self.assert_local_refused(
+            "!documents/applications/*/.gitkeep",
+            "can re-include files that required personal-data rules ignore",
+        )
+
+    def test_named_file_a_required_rule_covers_by_its_own_shape_is_refused(self):
+        # A path with no wildcard names one file, but some of those files are
+        # exactly what a required rule exists for: a CV, the real seen_jobs.json,
+        # a folder a rule ignores as a whole (its contents come back with it).
         for negation in (
-            "!**/job_search_tracker.csv",
-            "!job_search_tracker.cs[v]",
-            "!*_tracker.csv",
-            "!salary_data.jso[n]",
-            "!*",
-            "!*.json",
-            "!cv/main_*.tex",
-            "!documents/cv/*",
-            "!.claude/skills/example/**",
-            "!**/seen_jobs.json",
-            "!.env*",
+            "!cv/main_acme.tex",
+            "!cover_letters/cover_acme.pdf",
+            "!.claude/skills/job-scraper/job_scraper/seen_jobs.json",
+            "!/.env.local",
+            "!/reports",
+            "!/salary_data.json",
         ):
             with self.subTest(negation=negation):
-                self.with_negation(negation)
-                self.write_local("# fork\n" + negation + "\n")
-                result = run_guards(self.root, self.FORK)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(
-                    "re-includes files a required personal-data ignore rule", result.stdout
-                )
-                self.assertIn("security-guards-local.txt:2", result.stdout)
+                self.assert_local_refused(negation, "personal-data")
 
-    def test_fork_negations_that_touch_no_required_rule_still_pass(self):
-        # Wildcards are fine when they stay clear of personal data: a fork's own
-        # directory, or placeholders inside an ignored personal-data directory.
-        for negation in ("!leads/**", "!documents/applications/*/.gitkeep"):
+    def test_named_fork_files_still_pass(self):
+        # What the file is for: a fork names its own files, including one inside
+        # a folder a required rule ignores recursively (documents/applications/**).
+        for negation in (
+            "!leads/.gitkeep",
+            "!/fork-notes.md",
+            "!documents/applications/fork-notes.md",
+            "!documents/postings/README.md",
+            "!/leads/notes-*.md",
+        ):
             with self.subTest(negation=negation):
-                self.with_negation(negation)
-                self.write_local(negation + "\n")
-                result = run_guards(self.root, self.FORK)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_local_allowed(negation)
 
-    def test_local_negations_fail_closed_without_git(self):
-        # The check needs git. Without it a negation cannot be verified, so it is
-        # refused rather than waved through on the text comparison alone.
-        self.with_negation("!leads/.gitkeep")
-        self.write_local("!leads/.gitkeep\n")
-        result = run_guards(self.root, self.FORK, PATH=str(self.root / "no-such-dir"))
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("could not run git", result.stdout)
-        self.assertNotIn("Traceback", result.stderr)
+    def test_refusal_message_names_an_example_path(self):
+        result = self.assert_local_refused("!*.png", "can re-include files")
+        self.assertIn(".png", result.stdout.split("security-guards-local.txt:2", 1)[1])
 
     def test_file_absent_means_no_change(self):
         self.write_gitignore(
@@ -1315,6 +1360,58 @@ class LocalNegationsTests(GuardRepoFixture):
         if not is_upstream_checkout():
             self.skipTest("fork checkout: the local negations file is allowed here")
         self.assertFalse(security_guards.LOCAL_NEGATIONS_FILE.exists())
+
+
+class PatternOverlapAgreesWithGitTests(unittest.TestCase):
+    """Every refusal of a fork-local negation names a path; git must agree on it.
+
+    For each refused negation, the example path the guard reports (or a file
+    inside it, when it is a folder) is ignored by the required rules alone and
+    stops being ignored once the negation follows them - checked with real
+    `git check-ignore`, so the pattern matcher is held to git's own semantics.
+    """
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(self.root), "config", "core.excludesFile", ""],
+            check=True,
+            capture_output=True,
+        )
+        self.required = [r for r in security_guards.REQUIRED_IGNORE_RULES if not r.startswith("!")]
+
+    def ignored(self, rules, path):
+        (self.root / ".gitignore").write_text("\n".join(rules) + "\n", encoding="utf-8", newline="")
+        result = subprocess.run(
+            ["git", "-C", str(self.root), "check-ignore", "-q", "--no-index", path],
+            capture_output=True,
+        )
+        return result.returncode == 0
+
+    def test_every_refusal_is_a_path_git_reincludes(self):
+        refused = LocalNegationsTests.WILDCARD_REFUSED + (
+            "!cv/main_acme.tex",
+            "!cover_letters/cover_acme.pdf",
+            "!.claude/skills/job-scraper/job_scraper/seen_jobs.json",
+            "!/.env.local",
+            "!/reports",
+        )
+        for negation in refused:
+            with self.subTest(negation=negation):
+                problem = security_guards._local_negation_problem(negation[1:])
+                self.assertIsNotNone(problem, negation)
+                kind, detail, path = problem
+                # A pattern reports "'<example>' ('<rule>'), ..."; check the first.
+                example = path if kind == "named" else detail.split("'")[1]
+                agrees = [
+                    path
+                    for path in (example, example + "/securityguardsprobe")
+                    if self.ignored(self.required, path)
+                    and not self.ignored(self.required + [negation], path)
+                ]
+                self.assertTrue(agrees, f"{negation}: git does not re-include {example!r}")
 
 
 class ManifestGuardTests(GuardRepoFixture):
