@@ -605,6 +605,15 @@ class InstructionLikeLines(GuardFixture):
         code, out, err = self.run_main("--text", "--json", stdin_text=f"Job.\n{mixed}\n")
         self.assertEqual(self.findings_of(out)["instruction_like"], [mixed], out)
 
+    def test_job_title_exempt_backtracking_bound(self):
+        line = "You're an AI " + ("/" * 40000 + " ") * 3 + "x"
+        t0 = time.perf_counter()
+        code, out, err = self.run_main("--text", "--json", stdin_text=f"Job.\n{line}\n")
+        elapsed = time.perf_counter() - t0
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.findings_of(out)["instruction_like"])
+        self.assertLess(elapsed, 0.5, f"JOB_TITLE_EXEMPT backtracked: took {elapsed:.2f}s")
+
 
 class Urls(GuardFixture):
     def test_hidden_url_counted_visible_url_not_flagged(self):

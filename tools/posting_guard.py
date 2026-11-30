@@ -189,8 +189,10 @@ CLOSES_P = BLOCK - {"br"}  # an open <p> is closed by any block-level opener
 HTML_HINT = re.compile(r"<\s*(html|body|div|p)\b", re.I)
 
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
+# `(?![\s/&])` keeps `[\s/&]+` from handing `/` or `&` back to `[\w&/-]+` on a
+# non-matching suffix (otherwise a long `/` or `&` run backtracks quadratically).
 JOB_TITLE_EXEMPT = (
-    r"(?![\s/&]+(?:[\w&/-]+\s+){0,3}?"
+    r"(?![\s/&]+(?![\s/&])(?:[\w&/-]+\s+){0,3}?"
     r"(?:engineer|developer|researcher|scientist|architect|specialist|lead|consultant"
     r"|manager|analyst|intern|trainer|expert|strategist|designer|tester|owner|programmer)s?\b)"
 )
