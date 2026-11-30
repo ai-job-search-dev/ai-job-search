@@ -4,10 +4,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+BS = chr(92)  # a backslash, kept out of string escapes
 GUARD_SCRIPT = REPO_ROOT / "tools" / "security_guards.py"
 
 sys.path.insert(0, str(REPO_ROOT / "tools"))
@@ -1303,6 +1305,53 @@ class LocalNegationsTests(GuardRepoFixture):
             "can re-include files that required personal-data rules ignore",
         )
 
+    # Spellings git reads differently from plain text, each of which re-included a
+    # personal-data file while the guard passed (Gate F review of #910): a
+    # backslash escapes the next character, a [class] can hold `]`, `\]` or
+    # [:alpha:], and two negated classes can share a character neither names.
+    SPELLING_REFUSED = (
+        f"!/salary_data{BS}.json",
+        f"!/job_search_tracke{BS}r.csv",
+        f"!/job_search_tracker.cs{BS}v",
+        f"!cv/main{BS}_acme.tex",
+        f"!/{BS}.env",
+        f"!/.env{BS}.local",
+        f"!.claude/settings{BS}.local.json",
+        f"!/re{BS}ports",
+        "!/job_search_tracker.cs[[:alpha:]]",
+        "!/[[:alpha:]]alary_data.json",
+        f"!/job_search_tracker.cs[{BS}]v]",
+        "!/job_search_tracker.cs[!]]",
+        "!/job_search_tracker.c[!]v]v",
+        "!/company_research/[!a-z0-9.]*.json",
+        "!/cv/main_[!a-z0-9._]*",
+        "!/cv/main_[!a-z0-9][!a-z0-9].tex",
+        "!/[!securitygadpobn0-9]x_BehavioralReport.pdf",
+    )
+
+    def test_spellings_git_reads_differently_are_refused(self):
+        for negation in self.SPELLING_REFUSED:
+            with self.subTest(negation=negation):
+                self.assert_local_refused(negation, "personal-data")
+
+    def test_negation_too_complex_to_compare_is_refused_quickly(self):
+        # Each `/**/` doubles the comparison and a very long line runs deep, so
+        # both are refused before comparing: no fork needs either to name a file.
+        for negation in (
+            "!/a/**/b/**/c/**/d/**/e/**/f/**/g/**/h/**/i/**/j/**/k/**/l/**/m",
+            "!/leads/" + "x" * 600 + ".md",
+        ):
+            with self.subTest(negation=negation[:40]):
+                started = time.monotonic()
+                result = self.assert_local_refused(negation, "too long or has too many")
+                self.assertLess(time.monotonic() - started, 30)
+                self.assertNotIn("Traceback", result.stdout + result.stderr)
+
+    def test_class_with_a_slash_is_refused(self):
+        # git 2.40 lets `[v/x]` match the v and re-includes the tracker; whether
+        # every git version does is not something this guard should depend on.
+        self.assert_local_refused("!/job_search_tracker.cs[v/x]", "personal-data")
+
     def test_double_star_inside_a_folder_name_is_refused_whatever_the_git_version(self):
         # The docs say `**` inside a name ("documents**") is a plain `*`, and git
         # 2.56 agrees, but git 2.40 lets it cross `/` and re-include
@@ -1410,7 +1459,7 @@ class PatternOverlapAgreesWithGitTests(unittest.TestCase):
         return result.returncode == 0
 
     def test_every_refusal_is_a_path_git_reincludes(self):
-        refused = LocalNegationsTests.WILDCARD_REFUSED + (
+        refused = LocalNegationsTests.WILDCARD_REFUSED + LocalNegationsTests.SPELLING_REFUSED + (
             "!cv/main_acme.tex",
             "!cover_letters/cover_acme.pdf",
             "!.claude/skills/job-scraper/job_scraper/seen_jobs.json",
@@ -1421,9 +1470,8 @@ class PatternOverlapAgreesWithGitTests(unittest.TestCase):
             with self.subTest(negation=negation):
                 problem = security_guards._local_negation_problem(negation[1:])
                 self.assertIsNotNone(problem, negation)
-                kind, detail, path = problem
-                # A pattern reports "'<example>' ('<rule>'), ..."; check the first.
-                example = path if kind == "named" else detail.split("'")[1]
+                kind, examples = problem
+                example = examples[0][0]
                 agrees = [
                     path
                     for path in (example, example + "/securityguardsprobe")
