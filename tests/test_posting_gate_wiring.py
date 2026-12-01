@@ -74,6 +74,7 @@ class OtherFrontDoors(unittest.TestCase):
         self.assertIn("posting_guard", aggregate)
         self.assertIn("--text", aggregate)
         self.assertIn("${SCRATCHPAD:?", aggregate)
+        self.assertIn("(on Windows, `python`)", aggregate, "Step 2's Windows note sits a section above this command")
         tools = re.search(r"^allowed-tools:\s*(.*)$", text, re.M).group(1)
         for spelling in ("python", "python3"):
             self.assertIn(f"Bash({spelling} tools/posting_guard.py:*)", tools,
@@ -91,6 +92,16 @@ class OtherFrontDoors(unittest.TestCase):
         self.assertIn("--text", posting)
         self.assertIn("${SCRATCHPAD:?", posting)
         self.assertIn("cleaned", posting)
+        # Exit 1 is a dead page, not a suspicious one.
+        self.assertIn("Posting text could not be read", posting)
+        # A page body is stored and re-read by later sessions, so the gate's
+        # quoted findings (fragments of the content it stripped) stay out of it,
+        # as /apply's archive keeps counts only; the user sees them in Step 6.
+        self.assertRegex(posting, r"never copy the gate's findings into the page")
+        step6 = re.search(r"## Step 6: Report(.*?)(?=^## (?!Pipeline Sync)|\Z)", text, re.DOTALL | re.MULTILINE).group(1)
+        self.assertIn("⚠", step6, "Step 5.3 sends flagged postings here; the report must list them")
+        self.assertIn("findings", step6)
+        self.assertIn("exit 1", step6, "a hidden-only page (exit 1 with ⚠) is flagged too")
 
     def test_interview_fetch_fallback_is_gated(self):
         text = INTERVIEW.read_text(encoding="utf-8")
