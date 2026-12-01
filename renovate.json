@@ -3,7 +3,7 @@
   "extends": [
     "config:recommended"
   ],
-  "description": "Public fork of ai-job-search-dev/ai-job-search. Renovate manages only the dependencies this fork adds on top of the upstream template (app/, the dashboard workflows, root requirements, mise, .python-version); files the template owns stay in ignorePaths and arrive through the upstream sync. Runs monthly on America/Edmonton: one automerged non-major group, one reviewed major group, and a quarterly lock-file refresh, so a quiet month costs no CI. Branches are rebased only on conflict, not every time master moves.",
+  "description": "Public fork of ai-job-search-dev/ai-job-search. Renovate only touches dependencies this fork owns: app/ and the dashboard workflows, the root requirements, the mise tools and the version files (.python-version, .mise-version). Upstream-owned files stay in ignorePaths and arrive through the upstream sync, so their dependencies (commitizen and CI's Python versions) are never bumped here. The mise binary is declared once in .mise-version, which both mise-action steps and scripts/session-setup.sh read. Runs monthly on America/Edmonton: one automerged non-major group, one reviewed major group, and a quarterly lock-file refresh, so a quiet month costs no CI. Branches are rebased only on conflict, not every time master moves.",
   "platformAutomerge": false,
   "prHourlyLimit": 0,
   "schedule": [
@@ -56,6 +56,17 @@
       "matchCurrentVersion": "/^v?0\\./",
       "groupName": null,
       "automerge": false
+    },
+    {
+      "description": "Upstream's ci.yml owns which Python versions this fork supports (3.10-3.14). .python-version follows that line so Pages and local sessions never run a Python CI does not test; only patch refreshes are automated.",
+      "matchManagers": [
+        "pyenv"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "enabled": false
     },
     {
       "description": "uv stays on 0.x but CI exercises it on every run, so its minor bumps rejoin the automerged non-major group (the maintainer's call).",
@@ -122,25 +133,16 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The mise version that jdx/mise-action installs (workflow input), kept in step with the mise release; tools in app/mise.toml and checksums in app/mise.lock are handled by Renovate's mise manager.",
+      "description": "The mise binary version is declared once in .mise-version; both mise-action steps and scripts/session-setup.sh read that file. Tools and checksums in app/mise.toml and app/mise.lock stay with Renovate's mise manager.",
       "managerFilePatterns": [
-        "/^\\.github/workflows/.+\\.ya?ml$/"
+        "/(^|/)\\.mise-version$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\s+version: (?<currentValue>\\S+)"
-      ]
-    },
-    {
-      "customType": "regex",
-      "description": "commitizen, run through uvx in the release workflow (no manifest that a built-in manager reads).",
-      "managerFilePatterns": [
-        "/^\\.github/workflows/release\\.ya?ml$/"
+        "(?<currentValue>\\d{4}\\.\\d+\\.\\d+)"
       ],
-      "matchStrings": [
-        "uvx --from commitizen==(?<currentValue>\\S+) "
-      ],
-      "depNameTemplate": "commitizen",
-      "datasourceTemplate": "pypi"
+      "depNameTemplate": "jdx/mise",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ],
   "customDatasources": {

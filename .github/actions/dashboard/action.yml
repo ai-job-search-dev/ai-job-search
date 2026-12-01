@@ -82,10 +82,16 @@ runs:
 
     # Tools and tasks come from app/mise.toml (versions checksummed in mise.lock), so CI runs exactly what
     # `mise run <task>` runs on a dev box. See app/DEPLOY.md, "Local development".
+    # The mise binary version is declared once in .mise-version, shared with dashboard-ci.yml and
+    # scripts/session-setup.sh; Renovate bumps that file, not this step.
+    - name: Read pinned mise version
+      id: mise-version
+      shell: bash
+      working-directory: ${{ steps.where.outputs.root }}
+      run: echo "version=$(cat .mise-version)" >> "$GITHUB_OUTPUT"
     - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
       with:
-        # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-        version: 2026.11.10
+        version: ${{ steps.mise-version.outputs.version }}
         working_directory: ${{ steps.where.outputs.root }}/app
         cache: true
         persist_github_token: false

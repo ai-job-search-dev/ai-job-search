@@ -1,6 +1,6 @@
 # Repo-root tasks for agent sessions and dev boxes. Tool pins and the dashboard tasks live in app/mise.toml
 # (Node, OpenTofu, op; checksums in app/mise.lock); Python comes from uv with hashed requirements, as in CI.
-#   bash scripts/session-setup.sh     installs mise (version from the CI workflow, checksummed) if missing, then runs session:setup
+#   bash scripts/session-setup.sh     installs mise (version from .mise-version, checksummed) if missing, then runs session:setup
 #   mise run check                    everything CI checks without credentials
 #   mise run session:teardown         local dev only: removes what setup created in the clone
 [tasks."session:setup"]

@@ -28,10 +28,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The mise binary version is declared once in .mise-version, shared with the composite action
+      # and scripts/session-setup.sh; Renovate bumps that file, not this step.
+      - name: Read pinned mise version
+        id: mise-version
+        shell: bash
+        run: echo "version=$(cat .mise-version)" >> "$GITHUB_OUTPUT"
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
         with:
-          # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-          version: 2026.11.10
+          version: ${{ steps.mise-version.outputs.version }}
           cache: true
           persist_github_token: false
       - run: mise run check

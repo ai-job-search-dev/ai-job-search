@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Session bootstrap: the one command for a fresh Claude cloud session, a Remote Control session or a dev box.
 #   bash scripts/session-setup.sh
-# 1. installs mise if missing (version from the CI workflow, sha256 from the release checked against the download),
+# 1. installs mise if missing (version from .mise-version, sha256 from the release checked against the download),
 # 2. runs `mise run session:setup` (Python env from the hash-pinned requirements, app tools and packages).
 # Idempotent; quiet unless something fails. Writes nothing outside the clone except ~/.local/bin/mise,
 # mise's own cache, and uv's cache. Never reads or prints secrets.
 set -euo pipefail
 
-# The mise version is the one the CI workflow pins (the mise-action `version:` line, which Renovate bumps), so a
-# bump needs no edit here. The sha256 comes from that release's SHASUMS256.txt and is checked against the tarball.
+# The mise version is declared once in .mise-version, which Renovate bumps; both mise-action steps and this
+# script read it, so a bump needs no edit here. The sha256 comes from that release's SHASUMS256.txt and is
+# checked against the tarball.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-MISE_VERSION=$(sed -n 's/^ *version: *\([0-9][0-9.]*\) *$/\1/p' "$root/.github/workflows/deploy-dashboard.yml" | head -n1)
-[ -n "$MISE_VERSION" ] || { echo "session-setup: no mise version in .github/workflows/deploy-dashboard.yml" >&2; exit 1; }
+MISE_VERSION=$(cat "$root/.mise-version")
+[ -n "$MISE_VERSION" ] || { echo "session-setup: .mise-version is empty" >&2; exit 1; }
 release="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"
 
 install_mise() {

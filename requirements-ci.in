@@ -1,5 +1,5 @@
 # Direct Python packages CI installs. Edit this file, not requirements-ci.txt:
-# the .txt is compiled from it with hashes (command in its header) and
-# Renovate recompiles it on every update.
-openpyxl==3.1.5
+# the .txt is compiled from it with hashes (command in its header) and Renovate
+# recompiles it on every update. openpyxl is installed by upstream's ci.yml
+# python-tests jobs, so it is not duplicated here.
 pyyaml==6.0.3
