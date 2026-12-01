@@ -1,5 +1,5 @@
 ---
-framework_version: 1.0.4
+framework_version: 1.0.5
 ---
 
 # Cover Letter Templates and Tailoring Guide
