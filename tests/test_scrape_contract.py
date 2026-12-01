@@ -22,12 +22,28 @@ excluded: the contract is about the search output /scrape consumes.
 """
 
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRAPER_SKILL = REPO_ROOT / ".claude" / "skills" / "job-scraper" / "SKILL.md"
-PORTAL_CLIS = sorted((REPO_ROOT / ".agents" / "skills").glob("*-search"))
+
+
+def find_portal_clis(skills_dir: Path | None = None) -> list[Path]:
+    """Every `*-search` skill with a `SKILL.md`, following `/scrape`'s discovery rule.
+
+    Ignores orphaned directories from pre-v2.0.0 checkouts where git removed
+    tracked files (including `SKILL.md`) but retained gitignored leftovers.
+    """
+    if skills_dir is None:
+        skills_dir = REPO_ROOT / ".agents" / "skills"
+    return sorted(
+        d for d in skills_dir.glob("*-search") if (d / "SKILL.md").is_file()
+    )
+
+
+PORTAL_CLIS = find_portal_clis()
 
 # Derived, never copied: a hardcoded field list drifts in lockstep with
 # nothing - if Step 2's prose drops or adds a field, the known-good portals
@@ -73,6 +89,30 @@ class ScrapeSearchOutputContractTests(unittest.TestCase):
             if missing:
                 failures.append(f"{portal.name}: missing {missing} in search output")
         self.assertEqual([], failures, "; ".join(failures))
+
+    def test_find_portal_clis_discovers_by_skill_md(self):
+        """Follows /scrape's SKILL.md discovery rule and skips orphaned leftovers."""
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            # Valid portal skill (has both SKILL.md and cli/src)
+            valid = tmp / "valid-search"
+            (valid / "cli" / "src").mkdir(parents=True)
+            (valid / "SKILL.md").touch()
+            # Portal copied in without its cli/ folder (must still be discovered)
+            skill_only = tmp / "skill-only-search"
+            skill_only.mkdir()
+            (skill_only / "SKILL.md").touch()
+            # Orphaned directories without SKILL.md (pre-v2.0.0 gitignored leftovers)
+            orphan = tmp / "orphan-search"
+            (orphan / "cli" / "node_modules").mkdir(parents=True)
+            src_only = tmp / "src-only-search"
+            (src_only / "cli" / "src").mkdir(parents=True)
+            # Empty shell directory
+            empty = tmp / "empty-search"
+            empty.mkdir()
+
+            found = find_portal_clis(tmp)
+            self.assertEqual(found, [skill_only, valid])
 
 
 # Step 4's storage schema, derived the same way as the Step 2 contract above:
