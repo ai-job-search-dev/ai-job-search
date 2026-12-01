@@ -55,6 +55,32 @@ class OtherFrontDoors(unittest.TestCase):
         text = (REPO / ".claude" / "commands" / "outcome.md").read_text(encoding="utf-8")
         self.assertIn("posting_guard", text)
 
+    def test_upskill_targeted_fetch_is_gated(self):
+        """/upskill <URL> WebFetches a posting and read it straight as content;
+        the Oct 18 trust-boundary line told it the text was untrusted but gave
+        it no gate and no Bash to run one with. Pin the step and the grant."""
+        path = REPO / ".claude" / "skills" / "upskill" / "SKILL.md"
+        text = path.read_text(encoding="utf-8")
+        targeted = re.search(r"### Targeted mode(.*?)(?=\n## Step 3)", text, re.DOTALL).group(1)
+        self.assertIn("posting_guard", targeted)
+        self.assertIn("--text", targeted)
+        self.assertIn("${SCRATCHPAD:?", targeted)
+        self.assertNotRegex(targeted, r"\$SCRATCHPAD/", "use ${SCRATCHPAD:?...} so an unset variable fails loudly")
+        # Aggregate mode may WebFetch a tracker row's `source` URL to infer
+        # skills; that page is the posting too, and it goes through the same
+        # gate before anything is read from it.
+        aggregate = re.search(r"## Step 3: Pass 1(.*?)### Targeted mode", text, re.DOTALL).group(1)
+        self.assertIn("WebFetch the row's `source` URL", aggregate)
+        self.assertIn("posting_guard", aggregate)
+        self.assertIn("--text", aggregate)
+        self.assertIn("${SCRATCHPAD:?", aggregate)
+        tools = re.search(r"^allowed-tools:\s*(.*)$", text, re.M).group(1)
+        for spelling in ("python", "python3"):
+            self.assertIn(f"Bash({spelling} tools/posting_guard.py:*)", tools,
+                          "`.claude/settings.json` already allows the gate for the session; "
+                          "the scoped grant pre-approves it so the step runs without a "
+                          "prompt in an untrusted workspace, like the scraper's job_key.py grant")
+
     def test_interview_fetch_fallback_is_gated(self):
         text = INTERVIEW.read_text(encoding="utf-8")
         step1 = re.search(r"## Step 1: Load the Application Context(.*?)(?=\n## Step 2)", text, re.DOTALL).group(1)
