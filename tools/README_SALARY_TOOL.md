@@ -82,6 +82,8 @@ The converter auto-detects the Excel layout:
 - A combined header such as "Firmanavn og by" or "Company and City" (no separate city column) is split on the last comma, with both parts stripped, so `salary_lookup.py --city` can filter. Cells look like "Ørsted A/S,Fredericia"; a company name may itself contain ", " ("Rambøll Danmark A/S, Odense,Odense C")
 - Treats remaining columns as salary data (auto-pairs count/index columns)
 
+The converter merges salary categories across worksheets when the parsed company name and city match exactly. A blank city counts as a separate location. If a category appears on multiple sheets for one location, its count and index must match, including any blanks. If those observations differ or a worksheet repeats the location, the converter keeps every original row for that location in workbook order. `--validate` reports those repeated locations.
+
 ### Option C: Build from research
 
 Start with an empty template and add companies as you research them:
@@ -122,4 +124,4 @@ python3 salary_lookup.py --validate      # pre-flight check your salary_data.jso
 - The data file (`salary_data.json`) is **excluded from git** (see `.gitignore`). Your salary data may be proprietary or confidential.
 - If the data file is missing, `salary_lookup.py` exits with a helpful error message and the `/apply` workflow skips the salary benchmark step.
 - The fuzzy matcher handles Danish company name variations: legal suffixes, Nordic characters, anglicized spellings, and partial matches.
-- `--validate` checks your data file for malformed category values and duplicate company names and prints a report, without performing a lookup.
+- `--validate` reports malformed category values and repeated company names within the same city. The duplicate check ignores case and treats missing, null, and empty cities alike.

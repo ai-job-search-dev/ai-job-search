@@ -74,8 +74,8 @@ def collect_validation_issues(data):
 
     errors   -> hard problems that make lookups crash or emit wrong output
                 (these cause validate_data() to exit(1)).
-    warnings -> usability concerns that still work (e.g. duplicate company
-                names); --validate reports them but exits 0.
+    warnings -> usability concerns that still work (e.g. duplicate companies
+                in the same city). --validate reports them but exits 0.
     """
     errors = []
     warnings = []
@@ -103,27 +103,28 @@ def collect_validation_issues(data):
         errors.append("'companies' must be a list")
         return errors, warnings
 
-    seen_companies = {}
+    seen_locations = {}
     for index, entry in enumerate(companies, start=1):
         if not isinstance(entry, dict):
             errors.append(f"companies[{index}] must be an object")
             continue
 
+        city = entry.get("city")
+        valid_city = city is None or isinstance(city, str)
         company = entry.get("company")
         if not isinstance(company, str) or not company.strip():
             errors.append(f"companies[{index}].company must be a non-empty string")
-        else:
-            key = company.lower()
-            if key in seen_companies:
+        elif valid_city:
+            key = (company.lower(), (city or "").lower())
+            if key in seen_locations:
                 warnings.append(
                     f"Duplicate company name '{company}' "
-                    f"(companies[{seen_companies[key]}] and companies[{index}])"
+                    f"(companies[{seen_locations[key]}] and companies[{index}])"
                 )
             else:
-                seen_companies[key] = index
+                seen_locations[key] = index
 
-        city = entry.get("city")
-        if city is not None and not isinstance(city, str):
+        if not valid_city:
             errors.append(f"companies[{index}].city must be a string when provided")
 
         categories = entry.get("categories", {})

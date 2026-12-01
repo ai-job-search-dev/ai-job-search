@@ -457,13 +457,40 @@ def main():
     print(f"Reading: {excel_path}")
     wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
 
-    all_companies = []
+    parsed_entries = []
+    ambiguous_locations = set()
+    categories_by_location = {}
     for ws in wb.worksheets:
         print(f"  Parsing sheet: {ws.title}")
-        companies = parse_sheet(ws, sheet_label=ws.title)
-        all_companies.extend(companies)
+        sheet_locations = set()
+        for entry in parse_sheet(ws, sheet_label=ws.title):
+            location = (entry["company"], entry["city"])
+            parsed_entries.append((location, entry))
+            if location in sheet_locations:
+                ambiguous_locations.add(location)
+            sheet_locations.add(location)
+
+            if location in ambiguous_locations:
+                continue
+            categories = categories_by_location.setdefault(location, {})
+            for name, values in entry["categories"].items():
+                existing = categories.setdefault(name, values)
+                # Treat the count and index as one observation, including blanks.
+                if (existing.get("count"), existing.get("index")) != (
+                    values.get("count"), values.get("index")
+                ):
+                    ambiguous_locations.add(location)
+                    break
 
     wb.close()
+
+    all_companies = []
+    for location, entry in parsed_entries:
+        # Keep the original rows when their observations cannot be matched.
+        if location in ambiguous_locations:
+            all_companies.append(entry)
+        elif location in categories_by_location:
+            all_companies.append({**entry, "categories": categories_by_location.pop(location)})
 
     if not all_companies:
         print("Error: No data could be parsed from the Excel file.", file=sys.stderr)

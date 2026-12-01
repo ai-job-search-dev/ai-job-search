@@ -342,6 +342,17 @@ class ValidateDataShapeTests(ValidateDataTests):
         self.assertEqual(len(warnings), 1)
         self.assertIn("Duplicate company name 'Acme'", warnings[0])
 
+    def test_duplicate_company_at_same_city_is_warning(self):
+        data = {"companies": [
+            {"company": "Acme", "city": "København"},
+            {"company": "Acme", "city": "Aarhus"},
+            {"company": "ACME", "city": "københavn"},
+        ]}
+        errors, warnings = collect_validation_issues(data)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("companies[1] and companies[3]", warnings[0])
+
     def test_valid_categories_have_no_issues(self):
         data = {
             "companies": [
