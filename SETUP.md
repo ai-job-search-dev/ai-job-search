@@ -78,7 +78,7 @@ else
 fi
 ```
 
-On a headless Linux server without a desktop, `xelatex` also needs fontconfig: `sudo apt install fontconfig` or your distribution's equivalent.
+On a headless Linux server without a desktop, `xelatex` also needs fontconfig: `sudo apt install fontconfig` on Debian/Ubuntu or `sudo zypper install fontconfig` on openSUSE, or your distribution's equivalent.
 
 Then install the template dependencies:
 
@@ -165,6 +165,7 @@ The default extractor is **pypdf** (BSD, `pip install pypdf`). Poppler `pdftotex
 
 - **macOS:** `brew install poppler`
 - **Debian/Ubuntu:** `sudo apt install poppler-utils`
+- **openSUSE:** `sudo zypper install poppler-tools`
 - **Windows:** `choco install poppler`
 
 If a command still uses `pdftotext -layout`, it must pass `-enc UTF-8` as well. If **neither** extractor is available, `/apply` skips the mechanical check with a warning and falls back to a visual keyword review — everything else works normally.
