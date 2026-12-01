@@ -65,9 +65,10 @@ Present as:
   own cover letters will be removed. The writing rules are preserved.
 
 - 04-job-evaluation.md — [has personalized criteria / already blank]
-  Your match areas, career goals, energizing/draining tasks, and life-situation
-  constraints will be restored to placeholders. The scoring framework (dimensions,
-  score bands, weights, Language Gate, Company Research Checklist) is preserved.
+  Your match areas, career goals, energizing/draining tasks, life-situation
+  constraints, and permit timing limits will be restored to placeholders. The
+  scoring framework (dimensions, score bands, weights, Eligibility and Language
+  Gates, Company Research Checklist) is preserved.
 
 - 05-cv-templates.md — [has profile statements or contact details / already blank]
   Profile statement templates will be cleared and the contact block in the LaTeX template restored to placeholders. LaTeX structure and tailoring guidelines are preserved.
@@ -85,6 +86,7 @@ Present as:
 The following files are NOT touched (they contain framework rules, not candidate data):
   - 08-application-forms.md
   - 09-web-research.md
+  - 10-echo-traps.md
 
 Outside the profile scope, still holding your personal data: CLAUDE.md and
 cv/main_example.tex. This scope covers skill files only.
@@ -159,6 +161,9 @@ Every skill file under `.claude/skills/job-application-assistant/` opens with a 
 
 ## Identity
 
+### Work authorization
+- **Work authorization:** [YOUR_WORK_AUTHORIZATION]
+
 ### Languages
 
 | Language | Level | Notes |
@@ -221,6 +226,9 @@ Every skill file under `.claude/skills/job-application-assistant/` opens with a 
 | `- **Security**:` | `[YOUR_FINANCIAL_SITUATION_CONTEXT]` |
 | `- **Flexibility**:` | `[YOUR_SCHEDULE_CONSTRAINTS]` |
 | `- **Professional development**:` | `[YOUR_GROWTH_PRIORITIES]` |
+| `- **Permit limits:**` (under `### Permit timing gate`) | `[YOUR_PERMIT_TIMING_LIMITS]` |
+
+Keep the `### Permit timing gate` heading and its paragraph: only the `Permit limits` value is candidate data. If an older `/setup` run added a free-form permit-timing block elsewhere under the Eligibility Gate, remove that block too.
 
 Also remove any `## Calibration from Past Applications` section, which `/setup` Path A writes from the user's own application outcomes.
 

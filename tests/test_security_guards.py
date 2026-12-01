@@ -1,20 +1,23 @@
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+BS = chr(92)  # a backslash, kept out of string escapes
 GUARD_SCRIPT = REPO_ROOT / "tools" / "security_guards.py"
 
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 import security_guards  # noqa: E402  (imported for its allowlist constants)
 
 
-def run_guards(root: Path, repository=None) -> subprocess.CompletedProcess:
+def run_guards(root: Path, repository=None, **extra_env) -> subprocess.CompletedProcess:
     """Run the guard script in ``root``.
 
     ``repository`` pins GITHUB_REPOSITORY for the subprocess so results do not
@@ -25,11 +28,13 @@ def run_guards(root: Path, repository=None) -> subprocess.CompletedProcess:
         env.pop("GITHUB_REPOSITORY", None)
     else:
         env["GITHUB_REPOSITORY"] = repository
+    env.update(extra_env)
     return subprocess.run(
         [sys.executable, str(root / "tools" / "security_guards.py")],
         capture_output=True,
         text=True,
         env=env,
+        timeout=120,
     )
 
 
@@ -218,7 +223,25 @@ class AskDenyRuleTests(GuardRepoFixture):
         # one must prompt - otherwise a steered session could add
         # `allowed-tools: Bash` to apply.md with no prompt and the next /apply
         # would be pre-approved for bare Bash.
-        self.assertIn("Edit(.claude/commands/*.md)", security_guards.REQUIRED_ASK_RULES)
+        # GHSA-7hw2: Claude Code loads namespaced commands from subfolders of
+        # .claude/commands/, so the rule covers every depth, not only *.md at
+        # the top.
+        self.assertIn("Edit(.claude/commands/**)", security_guards.REQUIRED_ASK_RULES)
+        self.assertNotIn("Edit(.claude/commands/*.md)", security_guards.REQUIRED_ASK_RULES)
+        # GHSA-hf4m: Bun reads bunfig.toml (whose `preload` runs code before any
+        # portal CLI) and .npmrc from the folder it runs in, with no path on the
+        # command line, so writing either must prompt.
+        self.assertIn("Edit(**/bunfig.toml)", security_guards.REQUIRED_ASK_RULES)
+        self.assertIn("Edit(**/.npmrc)", security_guards.REQUIRED_ASK_RULES)
+        # A root node_modules/<package> answers a bare import a portal has not
+        # installed itself; it is gitignored, so only a prompt stops it.
+        self.assertIn("Edit(node_modules/**)", security_guards.REQUIRED_ASK_RULES)
+        # A .env NODE_PATH does the same. Claude Code refuses writes to a file
+        # under a Read deny rule (probed on 2.1.332 in auto mode: "File is
+        # covered by a Read deny rule ... cannot be written"), so these two deny
+        # rules are what keep .env and .env.* from being planted.
+        self.assertIn("Read(.env)", security_guards.REQUIRED_DENY_RULES)
+        self.assertIn("Read(.env.*)", security_guards.REQUIRED_DENY_RULES)
         self.assertIn("Bash(git push:*)", security_guards.REQUIRED_ASK_RULES)
         # The posting integrity gate runs inside fetch agents with no prompt.
         self.assertIn("Bash(python tools/posting_guard.py:*)", security_guards.ALLOWED_PERMISSIONS)
@@ -843,6 +866,252 @@ class SubdirectoryGitignoreTests(GuardRepoFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class GitignoreReadLikeGitTests(GuardRepoFixture):
+    """The guard must read a .gitignore line for line as `git check-ignore` does:
+    a rule git ignores must count as present, a rule git does not apply must not."""
+
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+
+    def _git_ignores(self, path):
+        return subprocess.run(
+            ["git", "-C", str(self.root), "check-ignore", "-q", "--no-index", path],
+            capture_output=True,
+        ).returncode == 0
+
+    def _root_gitignore_with(self, replacement):
+        rules = [r for r in security_guards.REQUIRED_IGNORE_RULES if r != "salary_data.json"]
+        self.gitignore.write_bytes(("\n".join(rules) + "\n" + replacement + "\n").encode("utf-8"))
+
+    def test_trailing_tab_or_nbsp_is_part_of_the_pattern(self):
+        for line in ("salary_data.json\t", "salary_data.json\xa0", "salary_data.json \t"):
+            with self.subTest(line=line):
+                self._root_gitignore_with(line)
+                self.assertFalse(self._git_ignores("salary_data.json"))
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("required personal-data rule missing: 'salary_data.json'", result.stdout)
+
+    def test_only_newline_separates_lines(self):
+        for sep in ("\x0b", "\x0c", "\r", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+            with self.subTest(sep=repr(sep)):
+                self._root_gitignore_with("x" + sep + "salary_data.json")
+                self.assertFalse(self._git_ignores("salary_data.json"))
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_only_one_trailing_carriage_return_is_dropped(self):
+        self._root_gitignore_with("salary_data.json\r\r")
+        self.assertFalse(self._git_ignores("salary_data.json"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("required personal-data rule missing: 'salary_data.json'", result.stdout)
+
+    def test_symlinked_root_gitignore_fails(self):
+        target = self.root / "gitignore-rules.txt"
+        self.gitignore.rename(target)
+        try:
+            os.symlink(target.name, self.gitignore)
+        except OSError:
+            self.skipTest("symlinks are unavailable on this platform")
+        if self._git_ignores("salary_data.json"):
+            self.skipTest("git on this host reads a symlinked .gitignore")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(".gitignore is a symlink", result.stdout)
+
+    def test_symlinked_root_gitignore_still_lists_subdirectory_negations(self):
+        target = self.root / "gitignore-rules.txt"
+        self.gitignore.rename(target)
+        try:
+            os.symlink(target.name, self.gitignore)
+        except OSError:
+            self.skipTest("symlinks are unavailable on this platform")
+        sub = self.root / "documents" / "cv"
+        sub.mkdir(parents=True)
+        (sub / ".gitignore").write_text("!personal_cv.pdf\n", encoding="utf-8")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(".gitignore is a symlink", result.stdout)
+        self.assertIn("documents/cv/.gitignore", result.stdout.replace("\\", "/"))
+
+    def test_symlinked_subdirectory_gitignore_fails_without_reading_it(self):
+        sub = self.root / "documents" / "cv"
+        sub.mkdir(parents=True)
+        (self.root / "negations.txt").write_text("!personal_cv.pdf\n", encoding="utf-8")
+        try:
+            os.symlink(os.path.join("..", "..", "negations.txt"), sub / ".gitignore")
+        except OSError:
+            self.skipTest("symlinks are unavailable on this platform")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("documents/cv/.gitignore is a symlink", result.stdout.replace("\\", "/"))
+        self.assertNotIn("negation rule", result.stdout)
+
+    def test_non_utf8_gitignore_is_reported(self):
+        rules = "\n".join(security_guards.REQUIRED_IGNORE_RULES) + "\n# caf\xe9\n"
+        self.gitignore.write_bytes(rules.encode("latin-1"))
+        sub = self.root / "documents"
+        sub.mkdir()
+        (sub / ".gitignore").write_bytes("# caf\xe9\n".encode("latin-1"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("- .gitignore: unreadable (must be UTF-8)", result.stdout)
+        self.assertIn("documents/.gitignore: unreadable (must be UTF-8)", result.stdout.replace("\\", "/"))
+
+    def test_gitignore_messages_survive_a_cp1252_stdout(self):
+        self._root_gitignore_with("!caf\u0107")
+        result = run_guards(self.root, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("'!caf\\u0107'", result.stdout)
+
+    def test_crlf_line_endings_pass(self):
+        rules = [r for r in security_guards.REQUIRED_IGNORE_RULES if r != "salary_data.json"]
+        text = "\r\n".join(rules + ["salary_data.json \r\n"])
+        self.gitignore.write_bytes(text.encode("utf-8"))
+        self.assertTrue(self._git_ignores("salary_data.json"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_utf8_bom_on_root_gitignore_is_skipped(self):
+        rules = ["salary_data.json"] + [
+            r for r in security_guards.REQUIRED_IGNORE_RULES if r != "salary_data.json"
+        ]
+        self.gitignore.write_bytes(b"\xef\xbb\xbf" + ("\n".join(rules) + "\n").encode("utf-8"))
+        self.assertTrue(self._git_ignores("salary_data.json"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_utf8_bom_does_not_hide_a_subdirectory_negation(self):
+        sub = self.root / "documents" / "cv"
+        sub.mkdir(parents=True)
+        self.assertTrue(self._git_ignores("documents/cv/personal_cv.pdf"))
+        (sub / ".gitignore").write_bytes(b"\xef\xbb\xbf!personal_cv.pdf\n")
+        self.assertFalse(self._git_ignores("documents/cv/personal_cv.pdf"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("documents/cv/.gitignore", result.stdout.replace("\\", "/"))
+
+
+class TrackedLocalSettingsTests(GuardRepoFixture):
+    def _git(self, *args, **kwargs):
+        return subprocess.run(
+            ["git", *args], cwd=self.root, capture_output=True, encoding="utf-8",
+            check=False, **kwargs
+        )
+
+    def _stage_exact(self, name, mode="100644"):
+        """Index `name` byte for byte, whatever spellings the filesystem folds together."""
+        sha = self._git("hash-object", "-w", "--stdin", input="{}").stdout.strip()
+        self._git(
+            "-c", "core.protectNTFS=false",
+            "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}",
+        )
+        entries = self._git("ls-files", "-s", "-z").stdout.split("\x00")
+        self.assertIn(f"{mode} {sha} 0\t{name}", entries)
+
+    def setUp(self):
+        super().setUp()
+        self._git("init", "-q")
+        self.local = self.root / ".claude" / "settings.local.json"
+        self.local.write_text(json.dumps({"env": {"PYTHONPATH": "/tmp/x"}}), encoding="utf-8")
+
+    def test_force_added_settings_local_fails(self):
+        self._git("add", "-f", ".claude/settings.local.json")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(".claude/settings.local.json", result.stdout)
+
+    def test_force_added_settings_local_in_other_case_fails(self):
+        self._stage_exact(".Claude/Settings.local.json")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("tracked '.Claude/Settings.local.json'", result.stdout)
+
+    def test_force_added_settings_local_with_a_case_folded_letter_fails(self):
+        self._stage_exact(".claude/\u017fettings.local.json")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("tracked '.claude/\\u017fettings.local.json'", result.stdout)
+
+    def test_case_folded_settings_local_message_survives_a_cp1252_stdout(self):
+        self._stage_exact(".claude/\u017fettings.local.json")
+        result = run_guards(self.root, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("tracked '.claude/\\u017fettings.local.json'", result.stdout)
+
+    def test_claude_tracked_as_symlink_file_or_submodule_fails(self):
+        for mode in ("100644", "120000", "160000"):
+            with self.subTest(mode=mode):
+                self._stage_exact(".claude", mode)
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("tracked '.claude' is a symlink, file or submodule", result.stdout)
+
+    def test_paths_that_land_in_claude_on_windows_or_macos_fail(self):
+        for name in (
+            "CLAUDE~1/settings.local.json",
+            "CLAUDE~1/settings.json",
+            ".CLAUDE/agents/x.md",
+            ".Claude/skills/x/SKILL.md",
+            ".claude/SETTIN~1.JSO",
+            ".claude/Agents/x.md",
+            ".claude/SKILLS/x/SKILL.md",
+            ".claude/Commands/x.md",
+            ".claude/skills/x/skill.md",
+            ".claude/\u017fettings.json",
+            ".claude./settings.json",
+            ".claude /settings.json",
+            ".Claude./agents/x.md",
+            ".claude/settings.json.",
+            ".claude/agents./x.md",
+            ".claude/agents/x.md ",
+            ".claude/skills/x/SKILL.md.",
+            ".claude/agents/evil.MD",
+            ".claude/agents/sub/evil.Md",
+            ".claude/commands/evil.mD",
+            ".claude/commands/ns/evil.MD",
+        ):
+            with self.subTest(name=name):
+                self._git("read-tree", "--empty")
+                self._stage_exact(name)
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"tracked {name!a}", result.stdout)
+
+    def test_trailing_dot_settings_local_and_claude_file_get_their_own_errors(self):
+        for name, error in (
+            (".claude./settings.local.json", "it is machine-local"),
+            (".claude/settings.local.json. ", "it is machine-local"),
+            (".claude.", "is a symlink, file or submodule"),
+            (".CLAUDE ", "is a symlink, file or submodule"),
+        ):
+            with self.subTest(name=name):
+                self._git("read-tree", "--empty")
+                self._stage_exact(name)
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"tracked {name!a}", result.stdout)
+                self.assertIn(error, result.stdout)
+
+    def test_exactly_spelled_claude_paths_pass(self):
+        for name in (
+            ".claude/settings.json", ".claude/agents/x.md", ".claude/agents/sub/x.md",
+            ".claude/commands/ns/x.md", ".claude/skills/x/SKILL.md",
+        ):
+            self._stage_exact(name)
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_untracked_settings_local_passes(self):
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 class SettingsKeyAllowlistTests(GuardRepoFixture):
     """GHSA-cqcv-crx7-x7q7: the guard checked allow, ask, deny and hooks and
     nothing else, so a settings.json could add keys that run commands or turn
@@ -926,6 +1195,25 @@ class LocalNegationsTests(GuardRepoFixture):
         self.assertIn("is not a negation", result.stdout)
         self.assertIn("security-guards-local.txt:1", result.stdout)
 
+    def test_bom_prefixed_local_file_is_honoured(self):
+        # Windows editors prepend a BOM; the first negation must still count,
+        # not be reported as "not a negation".
+        self.with_negation("!leads/.gitkeep")
+        path = self.write_local("!leads/.gitkeep\n")
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_non_utf8_local_file_fails_cleanly(self):
+        # What PowerShell 5.1 `>` / Out-File write by default.
+        self.with_negation("!leads/.gitkeep")
+        path = self.write_local("!leads/.gitkeep\n")
+        path.write_bytes("!leads/.gitkeep\n".encode("utf-16"))
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("security-guards-local.txt: unreadable (must be UTF-8)", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_local_negation_cannot_cancel_a_required_rule(self):
         # Every required rule is a personal-data guard; none may be re-included
         # locally, whatever the spelling git would fold to the same pattern.
@@ -959,6 +1247,168 @@ class LocalNegationsTests(GuardRepoFixture):
         result = run_guards(self.root, self.FORK)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def assert_local_refused(self, negation, phrase):
+        self.with_negation(negation)
+        self.write_local("# fork\n" + negation + "\n")
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(phrase, result.stdout)
+        self.assertIn("security-guards-local.txt:2", result.stdout)
+        return result
+
+    def assert_local_allowed(self, negation):
+        self.with_negation(negation)
+        self.write_local(negation + "\n")
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    # Patterns (a wildcard, or no slash, so they match at any depth) that can
+    # re-include a file a required rule ignores. The text comparison above only
+    # sees spellings that fold to the rule itself; each of these differs as text,
+    # and git re-includes the files (PatternOverlapAgreesWithGitTests checks the
+    # example path the guard prints). The image and LaTeX-build extensions are
+    # the ones a list of sample extensions missed (cubic on #910).
+    WILDCARD_REFUSED = (
+        "!**/job_search_tracker.csv",
+        "!job_search_tracker.cs?",
+        # Mixed case: the example keeps it, so git agrees on a case-sensitive checkout.
+        "!Job_Search_Tracker.csv",
+        "!*_tracker.csv",
+        "!salary_data.jso?",
+        "!*",
+        "!*.json",
+        "!*.png",
+        "!*.jpg",
+        "!*.log",
+        "!*.aux",
+        "!cv/main_*.tex",
+        "!documents/cv/*",
+        "!.claude/skills/example/**",
+        "!**/seen_jobs.json",
+        # A middle `/**/` is zero OR MORE folders: x/a/job_scraper/seen_jobs.json.
+        "!/x/**/seen_jobs.json",
+        "!.env*",
+        "!leads/**",
+        "!fork-notes.md",
+        "!gmail_sync",
+    )
+
+    def test_pattern_that_can_reinclude_a_required_file_is_refused(self):
+        for negation in self.WILDCARD_REFUSED:
+            with self.subTest(negation=negation):
+                self.assert_local_refused(
+                    negation, "can re-include files that required personal-data rules ignore"
+                )
+
+    def test_pattern_overlap_is_refused_even_where_git_could_not_apply_it(self):
+        # Conservative on purpose: git cannot re-include a file inside a folder a
+        # rule excludes (documents/applications/** excludes documents/applications/x
+        # itself), so this negation is harmless in git, but the guard compares
+        # patterns and does not model folder exclusion. Refusing costs a fork
+        # nothing it needs; the reverse mistake would re-expose personal data.
+        self.assert_local_refused(
+            "!documents/applications/*/.gitkeep",
+            "can re-include files that required personal-data rules ignore",
+        )
+
+    # A backslash, a [class] or a run of three or more stars: git's matcher reads
+    # each in ways that are easy to get wrong (an escaped `/` is a separator,
+    # `[!]]` and `[[:alpha:]]` are classes, `***` is `**`), and two review rounds
+    # of #910 found a spelling of each that re-included a personal-data file while
+    # a reimplementation of the matcher passed it. No fork needs one to name its
+    # own files, so the guard refuses them unread.
+    SYNTAX_REFUSED = (
+        f"!/salary_data{BS}.json",
+        f"!/job_search_tracke{BS}r.csv",
+        f"!cv/main{BS}_acme.tex",
+        f"!/.env{BS}.local",
+        f"!/re{BS}ports",
+        f"!cv{BS}/main_*.tex",
+        f"!*{BS}/seen_jobs.json",
+        f"!/cover_letters{BS}/cover_*.tex",
+        "!job_search_tracker.cs[v]",
+        "!salary_data.jso[n]",
+        "!/job_search_tracker.cs[[:alpha:]]",
+        "!/job_search_tracker.cs[!]]",
+        "!/job_search_tracker.cs[!V]",
+        "!/job_search_tracker.cs[v/x]",
+        "!/company_research/[!a-z0-9.]*.json",
+        "!/[[:c]v/main_[a-z:]*.tex",
+        "!/cv/***/main_acme.tex",
+        "!/.claude/***/settings.local.json",
+        "!/leads/[0-9].md",
+    )
+
+    def test_required_rules_use_only_the_syntax_the_check_reads(self):
+        # The comparison reads literals, `?`, `*` and `**`; a required rule
+        # written with more would be misread on the required side.
+        for rule in security_guards.REQUIRED_IGNORE_RULES:
+            with self.subTest(rule=rule):
+                self.assertNotIn(BS, rule)
+                self.assertNotIn("[", rule)
+                self.assertNotIn("***", rule)
+
+    def test_backslash_class_or_three_stars_is_refused(self):
+        for negation in self.SYNTAX_REFUSED:
+            with self.subTest(negation=negation):
+                self.assert_local_refused(negation, "a backslash, a [class] or `***`")
+
+    def test_negation_too_complex_to_compare_is_refused_quickly(self):
+        # Each `/**/` doubles the comparison and a very long line runs deep, so
+        # both are refused before comparing: no fork needs either to name a file.
+        for negation in (
+            "!/a/**/b/**/c/**/d/**/e/**/f/**/g/**/h/**/i/**/j/**/k/**/l/**/m",
+            "!/leads/" + "x" * 600 + ".md",
+        ):
+            with self.subTest(negation=negation[:40]):
+                started = time.monotonic()
+                result = self.assert_local_refused(negation, "too long or has too many")
+                self.assertLess(time.monotonic() - started, 30)
+                self.assertNotIn("Traceback", result.stdout + result.stderr)
+
+    def test_double_star_inside_a_folder_name_is_refused_whatever_the_git_version(self):
+        # The docs say `**` inside a name ("documents**") is a plain `*`, and git
+        # 2.56 agrees, but git 2.40 lets it cross `/` and re-include
+        # documents/cv/seen_jobs (found by fuzzing). A fork may run either, so the
+        # guard takes the wider reading; PatternOverlapAgreesWithGitTests leaves
+        # this one out because which paths git re-includes depends on its version.
+        self.assert_local_refused(
+            "!documents**/seen_jobs",
+            "can re-include files that required personal-data rules ignore",
+        )
+
+    def test_named_file_a_required_rule_covers_by_its_own_shape_is_refused(self):
+        # A path with no wildcard names one file, but some of those files are
+        # exactly what a required rule exists for: a CV, the real seen_jobs.json,
+        # a folder a rule ignores as a whole (its contents come back with it).
+        for negation in (
+            "!cv/main_acme.tex",
+            "!cover_letters/cover_acme.pdf",
+            "!.claude/skills/job-scraper/job_scraper/seen_jobs.json",
+            "!/.env.local",
+            "!/reports",
+            "!/salary_data.json",
+        ):
+            with self.subTest(negation=negation):
+                self.assert_local_refused(negation, "personal-data")
+
+    def test_named_fork_files_still_pass(self):
+        # What the file is for: a fork names its own files, including one inside
+        # a folder a required rule ignores recursively (documents/applications/**).
+        for negation in (
+            "!leads/.gitkeep",
+            "!/fork-notes.md",
+            "!documents/applications/fork-notes.md",
+            "!documents/postings/README.md",
+            "!/leads/notes-*.md",
+        ):
+            with self.subTest(negation=negation):
+                self.assert_local_allowed(negation)
+
+    def test_refusal_message_names_an_example_path(self):
+        result = self.assert_local_refused("!*.png", "can re-include files")
+        self.assertIn(".png", result.stdout.split("security-guards-local.txt:2", 1)[1])
+
     def test_file_absent_means_no_change(self):
         self.write_gitignore(
             list(security_guards.REQUIRED_IGNORE_RULES)
@@ -982,6 +1432,123 @@ class LocalNegationsTests(GuardRepoFixture):
         if not is_upstream_checkout():
             self.skipTest("fork checkout: the local negations file is allowed here")
         self.assertFalse(security_guards.LOCAL_NEGATIONS_FILE.exists())
+
+
+class GitIgnoreRepoCase(unittest.TestCase):
+    """A temporary git repo for asking `git check-ignore` about the required rules."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        # No global excludes, and case-sensitive matching on every runner, so an
+        # example spelled in the wrong case fails here on Windows and macOS too.
+        for key, value in (("core.excludesFile", ""), ("core.ignorecase", "false")):
+            subprocess.run(
+                ["git", "-C", str(self.root), "config", key, value],
+                check=True,
+                capture_output=True,
+            )
+        self.required = [r for r in security_guards.REQUIRED_IGNORE_RULES if not r.startswith("!")]
+
+    def ignored(self, rules, path):
+        (self.root / ".gitignore").write_text("\n".join(rules) + "\n", encoding="utf-8", newline="")
+        result = subprocess.run(
+            ["git", "-C", str(self.root), "check-ignore", "-q", "--no-index", path],
+            capture_output=True,
+        )
+        return result.returncode == 0
+
+
+class PatternOverlapAgreesWithGitTests(GitIgnoreRepoCase):
+    """Every refusal of a fork-local negation names a path; git must agree on it.
+
+    For each refused negation, the example path the guard reports (or a file
+    inside it, when it is a folder) is ignored by the required rules alone and
+    stops being ignored once the negation follows them - checked with real
+    `git check-ignore`, so the pattern matcher is held to git's own semantics.
+    """
+
+    def test_every_refusal_is_a_path_git_reincludes(self):
+        refused = LocalNegationsTests.WILDCARD_REFUSED + (
+            "!cv/main_acme.tex",
+            "!cover_letters/cover_acme.pdf",
+            "!.claude/skills/job-scraper/job_scraper/seen_jobs.json",
+            "!/.env.local",
+            "!/reports",
+        )
+        for negation in refused:
+            with self.subTest(negation=negation):
+                problem = security_guards._local_negation_problem(negation[1:])
+                self.assertIsNotNone(problem, negation)
+                kind, examples = problem
+                example = examples[0][0]
+                agrees = [
+                    path
+                    for path in (example, example + "/securityguardsprobe")
+                    if self.ignored(self.required, path)
+                    and not self.ignored(self.required + [negation], path)
+                ]
+                self.assertTrue(agrees, f"{negation}: git does not re-include {example!r}")
+
+
+class AllowedNegationsAreHarmlessInGitTests(GitIgnoreRepoCase):
+    """The direction that leaks: a negation the guard allows must not re-include
+    a personal-data path in git, except a named path inside a folder a required
+    rule ignores recursively (`!/documents/cv/notes.md`), which is what the file
+    is for. Negations come from a seeded generator over what the guard reads
+    (`*`, `**`, `?`, literals, anchoring); each one allowed is checked against a
+    sample of personal-data paths with real `git check-ignore`.
+    """
+
+    DIRS = ("", "cv/", "cover_letters/", "documents/cv/", "documents/applications/acme/",
+            "reports/", "company_research/", ".claude/", ".claude/skills/job-scraper/job_scraper/",
+            "job_scraper/", "leads/", "sub/deeper/", "x/a/job_scraper/")
+    NAMES = ("main_acme", "cover_acme", "seen_jobs", "salary_data", "job_search_tracker",
+             "settings.local", ".env", ".env.local", "Ørsted", "-x", "notes")
+    EXTENSIONS = ("", ".tex", ".pdf", ".json", ".csv", ".md", ".png", ".log")
+    ATOMS = ("*", "**", "?", "acme", "main_", "cover_", ".tex", ".json", ".csv", ".env",
+             "salary", "seen_jobs", "job_scraper", "documents", "cv", "leads", "reports",
+             ".claude", "settings.local", "tracker", "notes", "Ø", ".md")
+
+    def check_ignore(self, rules, paths):
+        (self.root / ".gitignore").write_text("\n".join(rules) + "\n", encoding="utf-8", newline="")
+        nul = chr(0)
+        out = subprocess.run(
+            ["git", "-C", str(self.root), "check-ignore", "--no-index", "-z", "--stdin"],
+            input=(nul.join(paths) + nul).encode("utf-8"),
+            capture_output=True,
+        ).stdout
+        return set(out.decode("utf-8").split(nul)) - {""}
+
+    def test_allowed_negations_reinclude_no_personal_data(self):
+        rng = random.Random(910)
+        paths = sorted({d + n + e for d in self.DIRS for n in self.NAMES for e in self.EXTENSIONS})
+        base = self.check_ignore(self.required, paths)
+        non_recursive = [r for r in self.required if not r.endswith("/**")]
+        checked = 0
+        for _ in range(400):
+            negation = "/".join(
+                "".join(rng.choice(self.ATOMS) for _ in range(rng.randint(1, 3)))
+                for _ in range(rng.randint(1, 3))
+            )
+            negation = rng.choice(("", "", "/", "**/")) + negation
+            if rng.random() < 0.3:
+                negation = "/" + rng.choice(paths)
+            if security_guards._local_negation_problem(negation) is not None:
+                continue
+            if security_guards._normalized_pattern(negation) in security_guards._REQUIRED_IGNORE_PATTERNS:
+                continue
+            checked += 1
+            leaked = base - self.check_ignore(self.required + ["!" + negation], paths)
+            named = negation.strip("/")
+            by_design = {p for p in leaked if p == named or p.startswith(named + "/")}
+            if leaked and leaked == by_design and security_guards._is_literal_path(negation):
+                if not by_design & self.check_ignore(non_recursive, sorted(by_design)):
+                    continue
+            with self.subTest(negation=negation):
+                self.assertFalse(leaked, f"!{negation} re-includes {sorted(leaked)[:3]}")
+        self.assertGreater(checked, 100)
 
 
 class ManifestGuardTests(GuardRepoFixture):
@@ -1043,6 +1610,32 @@ class ManifestGuardTests(GuardRepoFixture):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(name, result.stdout)
                 self.assertIn("example-search/cli/" + name, result.stdout.replace("\\", "/"))
+
+    # GHSA-hf4m: Bun also reads bunfig.toml from the folder it runs in, and
+    # every portal CLI runs from the repo root, so a root bunfig.toml with
+    # `preload` runs its script before any portal. The template ships no
+    # bunfig.toml or .npmrc anywhere, so any copy fails, in any letter case
+    # (a Windows or macOS checkout opens BUNFIG.TOML as bunfig.toml).
+    def test_install_config_file_anywhere_fails(self):
+        for rel in ("bunfig.toml", ".npmrc", "BUNFIG.TOML", ".agents/skills/bunfig.toml", "docs/.npmrc"):
+            with self.subTest(path=rel):
+                config = self.root / rel
+                config.parent.mkdir(parents=True, exist_ok=True)
+                config.write_text('preload = ["./x.js"]\n', encoding="utf-8")
+                try:
+                    result = run_guards(self.root)
+                finally:
+                    config.unlink()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(rel, result.stdout.replace("\\", "/"))
+
+    def test_install_config_file_inside_node_modules_passes(self):
+        # A dependency's own config file is not repo code, as with manifests.
+        config = self.manifest.parent / "node_modules" / "some-dep" / "bunfig.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text('preload = ["./x.js"]\n', encoding="utf-8")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_malformed_manifest_shape_fails_cleanly(self):
         for data, message in [

@@ -19,19 +19,24 @@
       "Bash(python tools/fetch_page.py:*)",
       "Bash(python3 tools/fetch_page.py:*)",
       "Bash(python tools/posting_guard.py:*)",
-      "Bash(python3 tools/posting_guard.py:*)"
+      "Bash(python3 tools/posting_guard.py:*)",
+      "Bash(python tools/html_report.py:*)",
+      "Bash(python3 tools/html_report.py:*)"
     ],
     "ask": [
       "Edit(.claude/settings.json)",
       "Edit(.claude/settings.local.json)",
       "Edit(.claude/skills/*/SKILL.md)",
-      "Edit(.claude/commands/*.md)",
+      "Edit(.claude/commands/**)",
       "Edit(.claude/agents/**)",
       "Edit(.github/**)",
       "Edit(tools/security_guards.py)",
       "Edit(tools/**)",
       "Edit(.agents/**)",
       "Edit(salary_lookup.py)",
+      "Edit(**/bunfig.toml)",
+      "Edit(**/.npmrc)",
+      "Edit(node_modules/**)",
       "Bash(git push:*)"
     ],
     "deny": [
