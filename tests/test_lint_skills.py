@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 
 
@@ -27,23 +28,27 @@ class LinterRepoFixture(unittest.TestCase):
         tools = self.root / "tools"
         tools.mkdir()
         shutil.copy(LINTER_SCRIPT, tools / "lint_skills.py")
-        # The Python-test CI job does not install PyYAML; the separate lint job
-        # does. These settings-focused tests only need a valid frontmatter map.
-        # The stub parses simple "key: value" lines, enough for the flat
-        # frontmatter these fixtures write, so the checks under test see the
-        # actual file content instead of a canned mapping.
-        (tools / "yaml.py").write_text(
-            "class YAMLError(Exception):\n"
-            "    pass\n\n"
-            "def safe_load(text):\n"
-            "    result = {}\n"
-            "    for line in (text or '').splitlines():\n"
-            "        if ':' in line:\n"
-            "            key, _, value = line.partition(':')\n"
-            "            result[key.strip()] = value.strip()\n"
-            "    return result\n",
-            encoding="utf-8",
-        )
+        # The Python-test CI job does not install PyYAML. Fall back to a stub
+        # for the simple key/value pairs and block lists these fixtures use.
+        if find_spec("yaml") is None:
+            (tools / "yaml.py").write_text(
+                "class YAMLError(Exception):\n"
+                "    pass\n"
+                "def safe_load(text):\n"
+                "    result = {}\n"
+                "    key = None\n"
+                "    for line in (text or '').splitlines():\n"
+                "        if key is not None and line.startswith('  - '):\n"
+                "            if result[key] == '':\n"
+                "                result[key] = []\n"
+                "            result[key].append(line[4:])\n"
+                "        elif ':' in line:\n"
+                "            key, _, value = line.partition(':')\n"
+                "            key = key.strip()\n"
+                "            result[key] = value.strip()\n"
+                "    return result\n",
+                encoding="utf-8",
+            )
 
         command = self.root / ".claude" / "commands" / "setup.md"
         command.parent.mkdir(parents=True)
@@ -111,6 +116,44 @@ class SettingsShapeTests(LinterRepoFixture):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("expected permissions.allow to be a list", result.stdout)
                 self.assertNotIn("Traceback", result.stderr)
+
+
+class PortalAllowedToolsTests(LinterRepoFixture):
+    portal = ".agents/skills/example-search"
+    cli = f"{portal}/cli/src/cli.ts"
+
+    def setUp(self):
+        super().setUp()
+        target = self.root / self.cli
+        target.parent.mkdir(parents=True)
+        target.write_text("// present\n", encoding="utf-8")
+
+    def write_portal_skill(self, allowed_tools: str):
+        (self.root / self.portal / "SKILL.md").write_text(
+            f"---\nname: example-search\ndescription: Example portal skill\n"
+            f"allowed-tools:{allowed_tools}\n---\n",
+            encoding="utf-8",
+        )
+
+    def test_colon_form_references_existing_cli(self):
+        self.write_portal_skill(f" Bash(bun run {self.cli}:*)")
+
+        result = run_linter(self.root)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("lint_skills: OK", result.stdout)
+
+    def test_yaml_list_reports_missing_cli(self):
+        missing = f"{self.portal}/cli/src/missing.ts"
+        self.write_portal_skill(f"\n  - Bash(bun run {self.cli}:*)\n  - Bash(bun run {missing} *)")
+
+        result = run_linter(self.root)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("lint_skills: 1 failure(s)", result.stdout)
+        self.assertIn(f"allowed-tools references a missing file: {missing}", result.stdout)
+
+
 class SkillAndCommandCheckTests(LinterRepoFixture):
     """check_skill()/check_command() are the linter's main job and were
     previously untested - only check_settings() had coverage, so deleting

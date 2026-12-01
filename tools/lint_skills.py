@@ -6,8 +6,9 @@ Run from anywhere: python tools/lint_skills.py
 Checks:
 - Every SKILL.md (.claude/skills/*, .agents/skills/*) has YAML frontmatter that
   parses, with non-empty `name` and `description` keys
-- `allowed-tools` entries of the form `Bash(bun run <path> *)` point at files
-  that exist (skill paths resolve relative to the repo root and to .agents/)
+- `allowed-tools` checks `Bash(bun run <path> *)` and `Bash(bun run <path>:*)`
+  targets in strings and YAML lists (paths resolve relative to the repo root
+  and to .agents/)
 - Every .claude/commands/*.md starts with a `# /<name>` title
 - .claude/settings.json is valid JSON with a permissions.allow list
 
@@ -55,8 +56,16 @@ def check_skill(path: Path) -> None:
 
     allowed = data.get("allowed-tools", "")
     if isinstance(allowed, str):
-        for match in re.finditer(r"bun run ([^\s)]+)", allowed):
-            target = match.group(1).rstrip("*")
+        allowed = [allowed]
+    if not isinstance(allowed, list):
+        return
+
+    for entry in allowed:
+        if not isinstance(entry, str):
+            continue
+        for match in re.finditer(r"bun run ([^\s)]+)", entry):
+            target = match.group(1)
+            target = target[:-2] if target.endswith(":*") else target.rstrip("*")
             if not target or target.endswith("/"):
                 continue
             # Targets may contain globs (e.g. .agents/skills/*/cli/src/cli.ts);
