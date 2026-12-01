@@ -3,12 +3,13 @@
   "extends": [
     "config:recommended"
   ],
-  "description": "Free private repo: no native GitHub auto-merge, and Actions minutes are capped, so Renovate merges itself and runs weekly (security fixes still go out immediately). Each run opens at most two PRs (plus any pre-1.0 minor, and a monthly lock-file refresh) - one automerged non-major group and one major group for review - so every update costs one CI run. Branches are rebased only on conflict, not every time master moves, so each update runs CI once.",
+  "description": "Public fork of ai-job-search-dev/ai-job-search. Renovate manages only the dependencies this fork adds on top of the upstream template (app/, the dashboard workflows, root requirements, mise, .python-version); files the template owns stay in ignorePaths and arrive through the upstream sync. Runs monthly on America/Edmonton: one automerged non-major group, one reviewed major group, and a quarterly lock-file refresh, so a quiet month costs no CI. Branches are rebased only on conflict, not every time master moves.",
   "platformAutomerge": false,
+  "prHourlyLimit": 0,
   "schedule": [
-    "before 6am on monday"
+    "* 0-5 1 * *"
   ],
-  "timezone": "America/Denver",
+  "timezone": "America/Edmonton",
   "rebaseWhen": "conflicted",
   "ignorePaths": [
     ".github/workflows/ci.yml",
@@ -111,11 +112,11 @@
     ]
   },
   "lockFileMaintenance": {
-    "description": "Refresh transitive pins (app/package-lock.json, requirements-*.txt) once a month, automerged once CI passes.",
+    "description": "Refresh transitive pins (app/package-lock.json, requirements-*.txt) once a quarter, automerged once CI passes.",
     "enabled": true,
     "automerge": true,
     "schedule": [
-      "before 6am on the first day of the month"
+      "* 0-5 1 */3 *"
     ]
   },
   "customManagers": [
