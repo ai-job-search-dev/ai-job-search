@@ -56,9 +56,9 @@ class OtherFrontDoors(unittest.TestCase):
         self.assertIn("posting_guard", text)
 
     def test_upskill_targeted_fetch_is_gated(self):
-        """/upskill <URL> WebFetches a posting and read it straight as content;
-        the Oct 18 trust-boundary line told it the text was untrusted but gave
-        it no gate and no Bash to run one with. Pin the step and the grant."""
+        """/upskill <URL> WebFetched a posting and read it straight as content;
+        the Oct 18 trust-boundary line told it the text was untrusted but named
+        no gate. Pin the step in both modes and the scoped grant."""
         path = REPO / ".claude" / "skills" / "upskill" / "SKILL.md"
         text = path.read_text(encoding="utf-8")
         targeted = re.search(r"### Targeted mode(.*?)(?=\n## Step 3)", text, re.DOTALL).group(1)
@@ -81,6 +81,17 @@ class OtherFrontDoors(unittest.TestCase):
                           "the scoped grant pre-approves it so the step runs without a "
                           "prompt in an untrusted workspace, like the scraper's job_key.py grant")
 
+    def test_notion_sync_digest_is_gated(self):
+        """/notion-sync Step 5.3 WebFetches the job URL and writes a digest of it
+        into Notion; the digest is built from the gate's cleaned text only."""
+        text = (REPO / ".claude" / "commands" / "notion-sync.md").read_text(encoding="utf-8")
+        step5 = re.search(r"## Step 5: Write the Detail Page(.*?)(?=^---$)", text, re.DOTALL | re.MULTILINE).group(1)
+        posting = re.search(r"^3\. \*\*The posting\*\*(.*?)(?=^4\. )", step5, re.DOTALL | re.MULTILINE).group(1)
+        self.assertIn("posting_guard", posting)
+        self.assertIn("--text", posting)
+        self.assertIn("${SCRATCHPAD:?", posting)
+        self.assertIn("cleaned", posting)
+
     def test_interview_fetch_fallback_is_gated(self):
         text = INTERVIEW.read_text(encoding="utf-8")
         step1 = re.search(r"## Step 1: Load the Application Context(.*?)(?=\n## Step 2)", text, re.DOTALL).group(1)
@@ -88,7 +99,13 @@ class OtherFrontDoors(unittest.TestCase):
         self.assertIn("posting_guard", fallback)
 
     def test_scratchpad_is_guarded_everywhere_the_gate_writes(self):
-        for path in (APPLY, REPO / ".claude" / "agents" / "posting-fetcher.md", REPO / ".claude" / "agents" / "posting-scorer.md"):
+        for path in (
+            APPLY,
+            REPO / ".claude" / "agents" / "posting-fetcher.md",
+            REPO / ".claude" / "agents" / "posting-scorer.md",
+            REPO / ".claude" / "skills" / "upskill" / "SKILL.md",
+            REPO / ".claude" / "commands" / "notion-sync.md",
+        ):
             text = path.read_text(encoding="utf-8")
             with self.subTest(path=path.name):
                 self.assertNotRegex(text, r"\$SCRATCHPAD/", "use ${SCRATCHPAD:?...} so an unset variable fails loudly")
@@ -131,6 +148,8 @@ class RefusedVerdictWiring(unittest.TestCase):
             REPO / ".claude" / "agents" / "posting-fetcher.md",
             REPO / ".claude" / "agents" / "posting-scorer.md",
             REPO / ".claude" / "skills" / "job-application-assistant" / "SKILL.md",
+            REPO / ".claude" / "skills" / "upskill" / "SKILL.md",
+            REPO / ".claude" / "commands" / "notion-sync.md",
         ]
         for path in callers:
             text = path.read_text(encoding="utf-8")
