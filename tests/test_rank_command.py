@@ -86,7 +86,7 @@ class RankCommandSpec(unittest.TestCase):
             "an empty candidate batch must still persist rule 6's expiry sweep",
         )
         self.assertNotIn("--exclude", empty_branch, "no jobs were re-scored on this path")
-        for field in ("swept", "newly_expired", "closing_soon", "unparseable_deadlines"):
+        for field in ("swept", "newly_expired", "closing_soon", "unparseable_deadlines", "unparseable_posted_dates"):
             self.assertIn(field, empty_branch, f"the empty-run report must consume {field}")
         self.assertIn("Skip", empty_branch)
         self.assertIn("Steps 2-4", empty_branch, "an empty run must not fetch or score jobs")

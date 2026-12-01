@@ -140,6 +140,14 @@ def parse_iso(value) -> date | None:
         return None
 
 
+def parse_stored_date(key: str, entry: dict, field: str, unparseable: dict) -> date | None:
+    raw = entry.get(field)
+    parsed = parse_iso(raw)
+    if parsed is None and raw not in (None, ""):
+        unparseable.setdefault(key, {"key": key, "portal": entry.get("portal"), field: raw})
+    return parsed
+
+
 def norm(text) -> str:
     """Ignore case and separators without discarding non-Latin identity."""
     text = unicodedata.normalize("NFC", str(text or "").casefold())
@@ -244,24 +252,22 @@ def cmd_sweep(args) -> int:
     # carry surrounding whitespace, so a space must not un-exclude a key.
     exclude = {k.strip() for k in (args.exclude or "").split(",") if k.strip()}
 
-    expired, closing, unparseable, checked = [], [], [], 0
+    expired, closing, checked = [], [], 0
+    unparseable_deadlines, unparseable_posted_dates = {}, {}
     for key, entry in seen.items():
         if entry.get("status") != "ranked" or key in exclude:
             continue
         checked += 1
-        raw = entry.get("deadline")
-        if raw in (None, ""):
-            continue
-        parsed = parse_iso(raw)
+        parse_stored_date(key, entry, "posted_date", unparseable_posted_dates)
+        parsed = parse_stored_date(key, entry, "deadline", unparseable_deadlines)
         if parsed is None:
-            unparseable.append({"key": key, "portal": entry.get("portal"), "deadline": raw})
             continue
         row = {
             "key": key,
             "title": entry.get("title"),
             "company": entry.get("company"),
             "url": entry.get("url"),
-            "deadline": raw,
+            "deadline": entry["deadline"],
         }
         if parsed < today:
             expired.append(row)
@@ -279,7 +285,8 @@ def cmd_sweep(args) -> int:
                 "swept": checked,
                 "newly_expired": expired,
                 "closing_soon": sorted(closing, key=lambda r: r["deadline"]),
-                "unparseable_deadlines": unparseable,
+                "unparseable_deadlines": list(unparseable_deadlines.values()),
+                "unparseable_posted_dates": list(unparseable_posted_dates.values()),
                 "written": bool(args.write and expired),
             },
             indent=2,
@@ -327,6 +334,7 @@ def cmd_apply(args) -> int:
         sys.exit("results file must be a JSON array of scoring objects")
 
     rows, expired, unreachable, gave_up, errors = [], [], [], [], []
+    unparseable_deadlines, unparseable_posted_dates = {}, {}
     for result in results:
         if not isinstance(result, dict):
             errors.append({"key": None, "error": "result is not an object"})
@@ -351,7 +359,7 @@ def cmd_apply(args) -> int:
             # posting is closed, whatever the fetch did: expire it, as the scored
             # path and rule 6 would, instead of retrying it and later listing it
             # as possibly live.
-            deadline = parse_iso(entry.get("deadline"))
+            deadline = parse_stored_date(key, entry, "deadline", unparseable_deadlines)
             if deadline is not None and deadline < today:
                 entry["status"] = "expired"
                 for field in (*RETRY_FIELDS, "expired_reason"):
@@ -417,13 +425,16 @@ def cmd_apply(args) -> int:
         # A missing deadline from the fresh fetch is not a correction to the
         # stored date. Scored keys are excluded from the later sweep, so apply
         # must retire a passed deadline before updating any ranking metadata.
-        parsed = parse_iso(result.get("deadline") or entry.get("deadline"))
+        parse_stored_date(key, entry, "posted_date", unparseable_posted_dates)
+        stored_deadline = parse_stored_date(key, entry, "deadline", unparseable_deadlines)
+        fresh_deadline = result.get("deadline")
+        parsed = parse_iso(fresh_deadline) if fresh_deadline else stored_deadline
         if parsed is not None and parsed < today:
             entry["status"] = "expired"
             for field in (*RETRY_FIELDS, "expired_reason"):
                 entry.pop(field, None)  # fetched after all: closed on its deadline
-            if result.get("deadline"):
-                entry["deadline"] = result["deadline"]
+            if fresh_deadline:
+                entry["deadline"] = fresh_deadline
             expired.append(
                 {"key": key, "title": entry.get("title"), "company": entry.get("company"), "url": entry.get("url")}
             )
@@ -447,8 +458,8 @@ def cmd_apply(args) -> int:
         # Absence is not a correction: a fetch that degraded to a listing page
         # returns no deadline, and blanking a stored one would erase a real
         # date and make the entry immortal to rule 6's sweep.
-        if result.get("deadline"):
-            entry["deadline"] = result["deadline"]
+        if fresh_deadline:
+            entry["deadline"] = fresh_deadline
         for field in ("strengths", "gaps"):
             value = result.get(field)
             if isinstance(value, list):
@@ -479,6 +490,7 @@ def cmd_apply(args) -> int:
                 "company": entry.get("company"),
                 "location": entry.get("location"),
                 "url": entry.get("url"),
+                "portal": entry.get("portal"),
                 "score": score,
                 "verdict": entry["rank_verdict"],
                 "location_verdict": entry["location_verdict"],
@@ -509,6 +521,8 @@ def cmd_apply(args) -> int:
                 "expired": expired,
                 "unreachable": unreachable,
                 "gave_up": gave_up,
+                "unparseable_deadlines": list(unparseable_deadlines.values()),
+                "unparseable_posted_dates": list(unparseable_posted_dates.values()),
                 "errors": errors,
                 "written": not args.dry_run,
             },

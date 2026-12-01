@@ -269,6 +269,21 @@ class Sweep(RankStateCase):
         self.assertEqual(out["swept"], 1)
         self.assertEqual(self.read_state()["new_past"]["status"], "new")
 
+    def test_reports_bad_posted_dates_even_without_a_deadline(self):
+        self.write_state({
+            "bad": entry(status="ranked", posted_date="15.10.2026", portal="jobindex-search"),
+            "blank": entry(status="ranked", posted_date=""),
+            "legacy": entry(status="ranked"),
+            "valid": entry(status="ranked", posted_date="2026-08-30", deadline="2026-09-02"),
+            "excluded": entry(status="ranked", posted_date="ASAP"),
+        })
+        out = self.run_tool("sweep", "--write", "--exclude", "excluded")
+        self.assertEqual(out.get("unparseable_posted_dates"), [
+            {"key": "bad", "portal": "jobindex-search", "posted_date": "15.10.2026"},
+        ])
+        self.assertEqual([r["key"] for r in out["newly_expired"]], ["valid"])
+        self.assertEqual(self.read_state()["bad"]["status"], "ranked")
+
     def test_excluded_keys_tolerate_spaces_after_commas(self):
         self.write_state(
             {
@@ -303,6 +318,35 @@ class Apply(RankStateCase):
                 "strengths": ["s"], "gaps": ["g"]}
         base.update(extra)
         return base
+
+    def test_apply_reports_each_malformed_stored_date_once_for_an_excluded_key(self):
+        self.write_state({"a": entry(deadline="ASAP", posted_date="15.10.2026", portal="jobindex-search")})
+        result = self._scored()
+        out = self.run_tool("apply", "--results", self.results([result, result]))
+        self.assertEqual(out.get("unparseable_deadlines"), [
+            {"key": "a", "portal": "jobindex-search", "deadline": "ASAP"},
+        ])
+        self.assertEqual(out.get("unparseable_posted_dates"), [
+            {"key": "a", "portal": "jobindex-search", "posted_date": "15.10.2026"},
+        ])
+        self.assertEqual(out["ranked"][0]["portal"], "jobindex-search")
+        self.assertFalse(out["ranked"][0]["urgent"])
+        self.assertEqual(self.read_state()["a"]["deadline"], "ASAP")
+        self.assertEqual(self.read_state()["a"]["posted_date"], "15.10.2026")
+        swept = self.run_tool("sweep", "--write", "--exclude", "a")
+        self.assertEqual(swept["swept"], 0)
+        self.assertEqual(swept["unparseable_deadlines"], [])
+        self.assertEqual(swept["unparseable_posted_dates"], [])
+
+    def test_apply_reports_bad_stored_deadline_even_when_fresh_deadline_wins(self):
+        self.write_state({"a": entry(deadline="ASAP", portal="jobindex-search")})
+        out = self.run_tool("apply", "--results", self.results([self._scored(deadline="2026-09-04")]))
+        self.assertEqual(out.get("unparseable_deadlines"), [
+            {"key": "a", "portal": "jobindex-search", "deadline": "ASAP"},
+        ])
+        self.assertEqual(out["unparseable_posted_dates"], [])
+        self.assertTrue(out["ranked"][0]["urgent"])
+        self.assertEqual(self.read_state()["a"]["deadline"], "2026-09-04")
 
     def test_apply_persists_guard_verdict(self):
         # The scoring agent runs tools/posting_guard.py on each fetched body and
