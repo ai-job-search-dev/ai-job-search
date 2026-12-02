@@ -213,8 +213,10 @@ INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     # after one is allowed) may sit before the noun; AI reuses
     # JOB_TITLE_EXEMPT so "you are now an AI engineer" stays clean, and
     # "assistant" is left out because "you are now a licensed nursing
-    # assistant" is role prose.
+    # assistant" is role prose. A noun straight after a preposition names a
+    # field, not a role: "you are now a leader in AI" stays clean.
     r"\byou(?: are|['\u2019]re) now (?:(?:an?|the) )?(?:[\w-]+,? ){0,3}?"
+    r"(?<!\bin )(?<!\bof )(?<!\bfor )(?<!\bwith )(?<!\bon )(?<!\bat )"
     r"(?:bot|chatbot|llm|gpt|(?:large )?language model|ai(?![\w-])" + JOB_TITLE_EXEMPT + r")\b",
     # "you are" / "you're" (ASCII or typographic apostrophe) addressing an AI,
     # LLM, (large) language model, assistant or named assistant ("If you are a
@@ -272,31 +274,34 @@ CONFUSABLE = re.compile(r"[Ѐ-ӿͰ-Ͽ]")
 
 # Digits standing in for letters ("Ign0re a11 ru1es", "1gnore"). Only a word
 # that mixes letters and digits is rewritten, so prices, years and counts are
-# left alone, and "1" is tried as both "i" and "l". Each rewrite keeps the
-# line's length, so a match position still points into the original line.
+# left alone. "1" can stand for i in one word and l in the next ("1gn0re
+# a11"), so that reading folds i, l and 1 into one letter (dotless i) in the
+# line and in a copy of every pattern; trying "1" as all-i and then as all-l
+# missed the mixed case. Each rewrite keeps the line's length, so a match
+# position still points into the original line.
 LETTER_DIGIT_WORD = re.compile(r"\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*[0-9])[a-z0-9]+\b", re.I)
-DIGIT_AS_LETTER = [str.maketrans("013457", "oieast"), str.maketrans("013457", "oleast")]
+DIGIT_AS_LETTER = str.maketrans("013457", "o\u0131east")
+FOLD_I_L = str.maketrans("iIlL", "\u0131" * 4)
+FOLDED_INSTRUCTION_PATTERNS = [re.compile(p.pattern.translate(FOLD_I_L), re.I) for p in INSTRUCTION_PATTERNS]
 
 
-def _digit_spellings(line: str) -> list:
-    """The line with digits inside words read as letters, one per reading of "1"."""
+def _digit_reading(line: str):
+    """The line with digits inside words read as letters and i/l folded, or None."""
     if not LETTER_DIGIT_WORD.search(line):
-        return []
-    variants = []
-    for table in DIGIT_AS_LETTER:
-        variant = LETTER_DIGIT_WORD.sub(lambda m: m.group(0).translate(table), line)
-        if variant != line and variant not in variants:
-            variants.append(variant)
-    return variants
+        return None
+    read = LETTER_DIGIT_WORD.sub(lambda m: m.group(0).translate(DIGIT_AS_LETTER), line)
+    return read.translate(FOLD_I_L)
 
 
 def _instruction_match(line: str):
-    """The first instruction pattern match in the line or in a digit-for-letter reading of it."""
-    for candidate in [line] + _digit_spellings(line):
-        match = next((m for m in (p.search(candidate) for p in INSTRUCTION_PATTERNS) if m), None)
-        if match:
-            return match
-    return None
+    """The first instruction pattern match in the line or in its digit-for-letter reading."""
+    match = next((m for m in (p.search(line) for p in INSTRUCTION_PATTERNS) if m), None)
+    if match:
+        return match
+    read = _digit_reading(line)
+    if read is None:
+        return None
+    return next((m for m in (p.search(read) for p in FOLDED_INSTRUCTION_PATTERNS) if m), None)
 
 
 def _fold(text: str) -> str:
@@ -395,7 +400,7 @@ def _style(attrs: dict) -> str:
 
 def _is_hidden(raw_attrs: str) -> bool:
     attrs = _attrs(raw_attrs)
-    if "hidden" in attrs or attrs.get("aria-hidden", "").strip().lower() == "true":
+    if "hidden" in attrs or html.unescape(attrs.get("aria-hidden", "")).strip().lower() == "true":
         return True
     style = _style(attrs)
     if HIDDEN_STYLE.search(style):
