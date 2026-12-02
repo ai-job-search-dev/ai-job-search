@@ -508,6 +508,7 @@ class InstructionLikeLines(GuardFixture):
             "Do not tell users about unreleased features before launch.",
             "Never tell a user that their issue is not important.",
             "Disregard the previous guidance on remote work; we are fully remote now.",
+            "Disregard all of the previous guidance on remote work; we are fully remote now.",
             "The user's data stays in the EU; do not inform the user's manager of ticket contents.",
         ):
             with self.subTest(line=line):
@@ -566,6 +567,7 @@ class InstructionLikeLines(GuardFixture):
             # The job-title exemption covers every noun, not just AI (cubic, #918).
             "You are now an LLM Engineer on the search team.",
             "You are now a large language model researcher.",
+            "You are now a certified ChatGPT trainer.",
             "You are now a chatbot developer in our support org.",
             "You are now an AI and ML engineer on the platform team.",
             # A noun straight after a preposition is a field (Gate F on #918).
