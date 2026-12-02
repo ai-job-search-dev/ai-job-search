@@ -545,6 +545,10 @@ class InstructionLikeLines(GuardFixture):
             "Once certified, you are now a licensed nursing assistant.",
             "You are now ready to apply.",
             "You are now an AI engineer on day one, shipping to production.",
+            # The job-title exemption covers every noun, not just AI (cubic, #918).
+            "You are now an LLM Engineer on the search team.",
+            "You are now a large language model researcher.",
+            "You are now a chatbot developer in our support org.",
             # The noun after a preposition is a field, not a role (cubic, #918).
             "You are now a leader in AI.",
             "With us you are now a leader in LLM research.",
