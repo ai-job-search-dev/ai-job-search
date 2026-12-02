@@ -84,7 +84,7 @@ A compile that stops on ``! LaTeX Error: File `<file>' not found`` (a `.sty` or 
 \email{[YOUR_EMAIL]}
 % Print the URLs as visible text: a hyperlink's target URL is not in the PDF text layer, so an ATS sees only the link text.
 % One URL per row: moderncv cannot wrap inside an \extrainfo item, so two real-length URLs on one line overflow the page.
-% No GitHub (or LinkedIn) profile? Delete its row and the \\ before it.
+% No GitHub (or LinkedIn) profile? Delete its row and the \\ between the two rows.
 \extrainfo{\urlstyle{same}\begin{tabular}[t]{@{}c@{}}\href{[YOUR_LINKEDIN_URL]}{\nolinkurl{[YOUR_LINKEDIN_URL]}}\\\href{[YOUR_GITHUB_URL]}{\nolinkurl{[YOUR_GITHUB_URL]}}\end{tabular}}
 
 \begin{document}
