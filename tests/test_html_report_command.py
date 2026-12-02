@@ -57,16 +57,22 @@ class HtmlReportTrackerFieldTests(unittest.TestCase):
     `deadline` did."""
 
     # Derived, never copied: a header literal repeated in this file drifts in
-    # lockstep with the spec it polices - add a 15th column to apply.md and a
-    # stale hardcoded 14-column list still passes every comparison here (a
-    # 14-column string is a substring of a 15-column header). Reading the
-    # canonical line back from apply.md makes the simulated drift fail with a
-    # clean list diff naming the missing column instead.
-    CANONICAL_HEADER = re.search(
-        r"^\s*(date,company,[a-z_,]+)$",
-        (REPO_ROOT / ".claude" / "commands" / "apply.md").read_text(encoding="utf-8"),
-        re.M,
-    ).group(1).split(",")
+    # lockstep with the spec it polices. Reading the canonical line back from
+    # apply.md at test time keeps collection alive when the line no longer
+    # matches; the assertion names the missing header instead of raising
+    # AttributeError while the class body imports.
+    @staticmethod
+    def canonical_header(test):
+        match = re.search(
+            r"^\s*(date,company,[a-z_,]+)$",
+            (REPO_ROOT / ".claude" / "commands" / "apply.md").read_text(encoding="utf-8"),
+            re.M,
+        )
+        test.assertIsNotNone(
+            match,
+            "apply.md lost the canonical tracker header line (date,company,...)",
+        )
+        return match.group(1).split(",")
 
     def test_step1_parses_every_canonical_tracker_column(self):
         text = COMMAND_FILE.read_text(encoding="utf-8")
@@ -76,7 +82,7 @@ class HtmlReportTrackerFieldTests(unittest.TestCase):
         )
         self.assertIsNotNone(match, "Step 1 field enumeration not found")
         fields = [f.strip() for f in re.findall(r"`([^`]+)`", match.group(1))]
-        self.assertEqual(fields, self.CANONICAL_HEADER)
+        self.assertEqual(fields, self.canonical_header(self))
 
     def test_step3_table_columns_include_deadline_after_date(self):
         """Date · Deadline order is the whole point of the change: the dashboard
@@ -150,7 +156,9 @@ class HtmlReportScriptTests(unittest.TestCase):
     """tools/html_report.py renders a fixture tracker safely and offline."""
 
     SCRIPT = REPO_ROOT / "tools" / "html_report.py"
-    HEADER = HtmlReportTrackerFieldTests.CANONICAL_HEADER
+
+    def setUp(self):
+        self.HEADER = HtmlReportTrackerFieldTests.canonical_header(self)
 
     def render(self, rows, archives=None):
         with tempfile.TemporaryDirectory() as tmp:
