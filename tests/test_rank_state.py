@@ -110,6 +110,30 @@ class Candidates(RankStateCase):
         self.assertEqual(len(out["selected"]), 15)
         self.assertEqual(out["deferred"], 0)
 
+    def test_saved_fit_orders_eligible_candidates_before_limit(self):
+        self.write_state(
+            {
+                "medium": entry(fit="medium"),
+                "missing": entry(),
+                "low": entry(fit="low"),
+                "high-first": entry(fit="high"),
+                "unknown": entry(fit="unrated"),
+                "high-second": entry(fit="high"),
+                "malformed": entry(fit=["high"]),
+            }
+        )
+        tracker = str(self.tmp / "none.csv")
+        out = self.run_tool("candidates", "--limit", "1", "--tracker", tracker)
+        self.assertEqual([row["key"] for row in out["selected"]], ["high-first"])
+        self.assertEqual(out["eligible"], 7)
+        self.assertEqual(out["deferred"], 6)
+
+        out = self.run_tool("candidates", "--limit", "0", "--tracker", tracker)
+        self.assertEqual(
+            [row["key"] for row in out["selected"]],
+            ["high-first", "high-second", "medium", "low", "missing", "unknown", "malformed"],
+        )
+
     def test_tracker_pairs_are_excluded(self):
         self.write_state({"a": entry(company="Acme", title="SOC Analyst"), "b": entry(company="Other")})
         tracker = self.tmp / "tracker.csv"
