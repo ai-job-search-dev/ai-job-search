@@ -167,13 +167,14 @@ VARIATION_RUN = re.compile("[︀-️\U000E0100-\U000E01EF]{2,}")
 HIDDEN_STYLE = re.compile(
     r"(?:^|;)\s*(?:display\s*:\s*none"
     r"|visibility\s*:\s*(?:hidden|collapse)"
-    r"|opacity\s*:\s*0(?![.\d]*[1-9])"
-    r"|font-size\s*:\s*(?:0(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|[012](?:\.\d+)?px(?![\w.%]))"
-    r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*0(?![.\d]*[1-9])"
+    r"|opacity\s*:\s*(?:0+(?:\.0+)?|0*\.0+\d*)(?![.\d])"
+    r"|font-size\s*:\s*(?:0+(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|(?:0?\.\d+|[12](?:\.\d+)?)(?:px|pt)(?![\w.%])|0?\.[01]\d*(?:em|rem)(?![\w.%]))"
+    r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*(?:[^,;)]+,\s*)?0+(?:\.0+)?(?![.\d])"
+    r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
-    r"|clip-path\s*:\s*inset\(\s*(?:100%|(?:5\d|[6-9]\d|100)(?:\.\d+)?%\s*\))"
-    r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:99\d+|\d{4,})(?:px|em|rem))",
+    r"|clip-path\s*:\s*inset\(\s*(?:(?:\S+\s+){0,3}100(?:\.0+)?%|(?:(?:5\d|[6-9]\d)(?:\.\d+)?%(?:\s+[^\s;)]+)?|[^\s;)]+\s+(?:5\d|[6-9]\d)(?:\.\d+)?%)\s*\))"
+    r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
     re.I,
 )
 PRESTRIP = re.compile(r"<!DOCTYPE[^>]*>|<\?[^>]*\?>", re.I)
