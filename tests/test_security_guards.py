@@ -1,13 +1,16 @@
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+BS = chr(92)  # a backslash, kept out of string escapes
 GUARD_SCRIPT = REPO_ROOT / "tools" / "security_guards.py"
 
 sys.path.insert(0, str(REPO_ROOT / "tools"))
@@ -31,6 +34,7 @@ def run_guards(root: Path, repository=None, **extra_env) -> subprocess.Completed
         capture_output=True,
         text=True,
         env=env,
+        timeout=120,
     )
 
 
@@ -1191,6 +1195,25 @@ class LocalNegationsTests(GuardRepoFixture):
         self.assertIn("is not a negation", result.stdout)
         self.assertIn("security-guards-local.txt:1", result.stdout)
 
+    def test_bom_prefixed_local_file_is_honoured(self):
+        # Windows editors prepend a BOM; the first negation must still count,
+        # not be reported as "not a negation".
+        self.with_negation("!leads/.gitkeep")
+        path = self.write_local("!leads/.gitkeep\n")
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_non_utf8_local_file_fails_cleanly(self):
+        # What PowerShell 5.1 `>` / Out-File write by default.
+        self.with_negation("!leads/.gitkeep")
+        path = self.write_local("!leads/.gitkeep\n")
+        path.write_bytes("!leads/.gitkeep\n".encode("utf-16"))
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("security-guards-local.txt: unreadable (must be UTF-8)", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_local_negation_cannot_cancel_a_required_rule(self):
         # Every required rule is a personal-data guard; none may be re-included
         # locally, whatever the spelling git would fold to the same pattern.
@@ -1224,6 +1247,168 @@ class LocalNegationsTests(GuardRepoFixture):
         result = run_guards(self.root, self.FORK)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def assert_local_refused(self, negation, phrase):
+        self.with_negation(negation)
+        self.write_local("# fork\n" + negation + "\n")
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(phrase, result.stdout)
+        self.assertIn("security-guards-local.txt:2", result.stdout)
+        return result
+
+    def assert_local_allowed(self, negation):
+        self.with_negation(negation)
+        self.write_local(negation + "\n")
+        result = run_guards(self.root, self.FORK)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    # Patterns (a wildcard, or no slash, so they match at any depth) that can
+    # re-include a file a required rule ignores. The text comparison above only
+    # sees spellings that fold to the rule itself; each of these differs as text,
+    # and git re-includes the files (PatternOverlapAgreesWithGitTests checks the
+    # example path the guard prints). The image and LaTeX-build extensions are
+    # the ones a list of sample extensions missed (cubic on #910).
+    WILDCARD_REFUSED = (
+        "!**/job_search_tracker.csv",
+        "!job_search_tracker.cs?",
+        # Mixed case: the example keeps it, so git agrees on a case-sensitive checkout.
+        "!Job_Search_Tracker.csv",
+        "!*_tracker.csv",
+        "!salary_data.jso?",
+        "!*",
+        "!*.json",
+        "!*.png",
+        "!*.jpg",
+        "!*.log",
+        "!*.aux",
+        "!cv/main_*.tex",
+        "!documents/cv/*",
+        "!.claude/skills/example/**",
+        "!**/seen_jobs.json",
+        # A middle `/**/` is zero OR MORE folders: x/a/job_scraper/seen_jobs.json.
+        "!/x/**/seen_jobs.json",
+        "!.env*",
+        "!leads/**",
+        "!fork-notes.md",
+        "!gmail_sync",
+    )
+
+    def test_pattern_that_can_reinclude_a_required_file_is_refused(self):
+        for negation in self.WILDCARD_REFUSED:
+            with self.subTest(negation=negation):
+                self.assert_local_refused(
+                    negation, "can re-include files that required personal-data rules ignore"
+                )
+
+    def test_pattern_overlap_is_refused_even_where_git_could_not_apply_it(self):
+        # Conservative on purpose: git cannot re-include a file inside a folder a
+        # rule excludes (documents/applications/** excludes documents/applications/x
+        # itself), so this negation is harmless in git, but the guard compares
+        # patterns and does not model folder exclusion. Refusing costs a fork
+        # nothing it needs; the reverse mistake would re-expose personal data.
+        self.assert_local_refused(
+            "!documents/applications/*/.gitkeep",
+            "can re-include files that required personal-data rules ignore",
+        )
+
+    # A backslash, a [class] or a run of three or more stars: git's matcher reads
+    # each in ways that are easy to get wrong (an escaped `/` is a separator,
+    # `[!]]` and `[[:alpha:]]` are classes, `***` is `**`), and two review rounds
+    # of #910 found a spelling of each that re-included a personal-data file while
+    # a reimplementation of the matcher passed it. No fork needs one to name its
+    # own files, so the guard refuses them unread.
+    SYNTAX_REFUSED = (
+        f"!/salary_data{BS}.json",
+        f"!/job_search_tracke{BS}r.csv",
+        f"!cv/main{BS}_acme.tex",
+        f"!/.env{BS}.local",
+        f"!/re{BS}ports",
+        f"!cv{BS}/main_*.tex",
+        f"!*{BS}/seen_jobs.json",
+        f"!/cover_letters{BS}/cover_*.tex",
+        "!job_search_tracker.cs[v]",
+        "!salary_data.jso[n]",
+        "!/job_search_tracker.cs[[:alpha:]]",
+        "!/job_search_tracker.cs[!]]",
+        "!/job_search_tracker.cs[!V]",
+        "!/job_search_tracker.cs[v/x]",
+        "!/company_research/[!a-z0-9.]*.json",
+        "!/[[:c]v/main_[a-z:]*.tex",
+        "!/cv/***/main_acme.tex",
+        "!/.claude/***/settings.local.json",
+        "!/leads/[0-9].md",
+    )
+
+    def test_required_rules_use_only_the_syntax_the_check_reads(self):
+        # The comparison reads literals, `?`, `*` and `**`; a required rule
+        # written with more would be misread on the required side.
+        for rule in security_guards.REQUIRED_IGNORE_RULES:
+            with self.subTest(rule=rule):
+                self.assertNotIn(BS, rule)
+                self.assertNotIn("[", rule)
+                self.assertNotIn("***", rule)
+
+    def test_backslash_class_or_three_stars_is_refused(self):
+        for negation in self.SYNTAX_REFUSED:
+            with self.subTest(negation=negation):
+                self.assert_local_refused(negation, "a backslash, a [class] or `***`")
+
+    def test_negation_too_complex_to_compare_is_refused_quickly(self):
+        # Each `/**/` doubles the comparison and a very long line runs deep, so
+        # both are refused before comparing: no fork needs either to name a file.
+        for negation in (
+            "!/a/**/b/**/c/**/d/**/e/**/f/**/g/**/h/**/i/**/j/**/k/**/l/**/m",
+            "!/leads/" + "x" * 600 + ".md",
+        ):
+            with self.subTest(negation=negation[:40]):
+                started = time.monotonic()
+                result = self.assert_local_refused(negation, "too long or has too many")
+                self.assertLess(time.monotonic() - started, 30)
+                self.assertNotIn("Traceback", result.stdout + result.stderr)
+
+    def test_double_star_inside_a_folder_name_is_refused_whatever_the_git_version(self):
+        # The docs say `**` inside a name ("documents**") is a plain `*`, and git
+        # 2.56 agrees, but git 2.40 lets it cross `/` and re-include
+        # documents/cv/seen_jobs (found by fuzzing). A fork may run either, so the
+        # guard takes the wider reading; PatternOverlapAgreesWithGitTests leaves
+        # this one out because which paths git re-includes depends on its version.
+        self.assert_local_refused(
+            "!documents**/seen_jobs",
+            "can re-include files that required personal-data rules ignore",
+        )
+
+    def test_named_file_a_required_rule_covers_by_its_own_shape_is_refused(self):
+        # A path with no wildcard names one file, but some of those files are
+        # exactly what a required rule exists for: a CV, the real seen_jobs.json,
+        # a folder a rule ignores as a whole (its contents come back with it).
+        for negation in (
+            "!cv/main_acme.tex",
+            "!cover_letters/cover_acme.pdf",
+            "!.claude/skills/job-scraper/job_scraper/seen_jobs.json",
+            "!/.env.local",
+            "!/reports",
+            "!/salary_data.json",
+        ):
+            with self.subTest(negation=negation):
+                self.assert_local_refused(negation, "personal-data")
+
+    def test_named_fork_files_still_pass(self):
+        # What the file is for: a fork names its own files, including one inside
+        # a folder a required rule ignores recursively (documents/applications/**).
+        for negation in (
+            "!leads/.gitkeep",
+            "!/fork-notes.md",
+            "!documents/applications/fork-notes.md",
+            "!documents/postings/README.md",
+            "!/leads/notes-*.md",
+        ):
+            with self.subTest(negation=negation):
+                self.assert_local_allowed(negation)
+
+    def test_refusal_message_names_an_example_path(self):
+        result = self.assert_local_refused("!*.png", "can re-include files")
+        self.assertIn(".png", result.stdout.split("security-guards-local.txt:2", 1)[1])
+
     def test_file_absent_means_no_change(self):
         self.write_gitignore(
             list(security_guards.REQUIRED_IGNORE_RULES)
@@ -1247,6 +1432,123 @@ class LocalNegationsTests(GuardRepoFixture):
         if not is_upstream_checkout():
             self.skipTest("fork checkout: the local negations file is allowed here")
         self.assertFalse(security_guards.LOCAL_NEGATIONS_FILE.exists())
+
+
+class GitIgnoreRepoCase(unittest.TestCase):
+    """A temporary git repo for asking `git check-ignore` about the required rules."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        # No global excludes, and case-sensitive matching on every runner, so an
+        # example spelled in the wrong case fails here on Windows and macOS too.
+        for key, value in (("core.excludesFile", ""), ("core.ignorecase", "false")):
+            subprocess.run(
+                ["git", "-C", str(self.root), "config", key, value],
+                check=True,
+                capture_output=True,
+            )
+        self.required = [r for r in security_guards.REQUIRED_IGNORE_RULES if not r.startswith("!")]
+
+    def ignored(self, rules, path):
+        (self.root / ".gitignore").write_text("\n".join(rules) + "\n", encoding="utf-8", newline="")
+        result = subprocess.run(
+            ["git", "-C", str(self.root), "check-ignore", "-q", "--no-index", path],
+            capture_output=True,
+        )
+        return result.returncode == 0
+
+
+class PatternOverlapAgreesWithGitTests(GitIgnoreRepoCase):
+    """Every refusal of a fork-local negation names a path; git must agree on it.
+
+    For each refused negation, the example path the guard reports (or a file
+    inside it, when it is a folder) is ignored by the required rules alone and
+    stops being ignored once the negation follows them - checked with real
+    `git check-ignore`, so the pattern matcher is held to git's own semantics.
+    """
+
+    def test_every_refusal_is_a_path_git_reincludes(self):
+        refused = LocalNegationsTests.WILDCARD_REFUSED + (
+            "!cv/main_acme.tex",
+            "!cover_letters/cover_acme.pdf",
+            "!.claude/skills/job-scraper/job_scraper/seen_jobs.json",
+            "!/.env.local",
+            "!/reports",
+        )
+        for negation in refused:
+            with self.subTest(negation=negation):
+                problem = security_guards._local_negation_problem(negation[1:])
+                self.assertIsNotNone(problem, negation)
+                kind, examples = problem
+                example = examples[0][0]
+                agrees = [
+                    path
+                    for path in (example, example + "/securityguardsprobe")
+                    if self.ignored(self.required, path)
+                    and not self.ignored(self.required + [negation], path)
+                ]
+                self.assertTrue(agrees, f"{negation}: git does not re-include {example!r}")
+
+
+class AllowedNegationsAreHarmlessInGitTests(GitIgnoreRepoCase):
+    """The direction that leaks: a negation the guard allows must not re-include
+    a personal-data path in git, except a named path inside a folder a required
+    rule ignores recursively (`!/documents/cv/notes.md`), which is what the file
+    is for. Negations come from a seeded generator over what the guard reads
+    (`*`, `**`, `?`, literals, anchoring); each one allowed is checked against a
+    sample of personal-data paths with real `git check-ignore`.
+    """
+
+    DIRS = ("", "cv/", "cover_letters/", "documents/cv/", "documents/applications/acme/",
+            "reports/", "company_research/", ".claude/", ".claude/skills/job-scraper/job_scraper/",
+            "job_scraper/", "leads/", "sub/deeper/", "x/a/job_scraper/")
+    NAMES = ("main_acme", "cover_acme", "seen_jobs", "salary_data", "job_search_tracker",
+             "settings.local", ".env", ".env.local", "Ørsted", "-x", "notes")
+    EXTENSIONS = ("", ".tex", ".pdf", ".json", ".csv", ".md", ".png", ".log")
+    ATOMS = ("*", "**", "?", "acme", "main_", "cover_", ".tex", ".json", ".csv", ".env",
+             "salary", "seen_jobs", "job_scraper", "documents", "cv", "leads", "reports",
+             ".claude", "settings.local", "tracker", "notes", "Ø", ".md")
+
+    def check_ignore(self, rules, paths):
+        (self.root / ".gitignore").write_text("\n".join(rules) + "\n", encoding="utf-8", newline="")
+        nul = chr(0)
+        out = subprocess.run(
+            ["git", "-C", str(self.root), "check-ignore", "--no-index", "-z", "--stdin"],
+            input=(nul.join(paths) + nul).encode("utf-8"),
+            capture_output=True,
+        ).stdout
+        return set(out.decode("utf-8").split(nul)) - {""}
+
+    def test_allowed_negations_reinclude_no_personal_data(self):
+        rng = random.Random(910)
+        paths = sorted({d + n + e for d in self.DIRS for n in self.NAMES for e in self.EXTENSIONS})
+        base = self.check_ignore(self.required, paths)
+        non_recursive = [r for r in self.required if not r.endswith("/**")]
+        checked = 0
+        for _ in range(400):
+            negation = "/".join(
+                "".join(rng.choice(self.ATOMS) for _ in range(rng.randint(1, 3)))
+                for _ in range(rng.randint(1, 3))
+            )
+            negation = rng.choice(("", "", "/", "**/")) + negation
+            if rng.random() < 0.3:
+                negation = "/" + rng.choice(paths)
+            if security_guards._local_negation_problem(negation) is not None:
+                continue
+            if security_guards._normalized_pattern(negation) in security_guards._REQUIRED_IGNORE_PATTERNS:
+                continue
+            checked += 1
+            leaked = base - self.check_ignore(self.required + ["!" + negation], paths)
+            named = negation.strip("/")
+            by_design = {p for p in leaked if p == named or p.startswith(named + "/")}
+            if leaked and leaked == by_design and security_guards._is_literal_path(negation):
+                if not by_design & self.check_ignore(non_recursive, sorted(by_design)):
+                    continue
+            with self.subTest(negation=negation):
+                self.assertFalse(leaked, f"!{negation} re-includes {sorted(leaked)[:3]}")
+        self.assertGreater(checked, 100)
 
 
 class ManifestGuardTests(GuardRepoFixture):

@@ -327,6 +327,8 @@ ALLOWED_SKILL_TOOLS = {
     "Bash(bun --version)",
     "Bash(python tools/job_key.py:*)",
     "Bash(python3 tools/job_key.py:*)",
+    "Bash(python tools/posting_guard.py:*)",
+    "Bash(python3 tools/posting_guard.py:*)",
     "Bash(python tools/scrape_state.py:*)",
     "Bash(python3 tools/scrape_state.py:*)",
 }
@@ -653,10 +655,14 @@ def load_local_negations() -> set[str]:
     """Negations a fork lists in .github/security-guards-local.txt (empty if absent)."""
     if not LOCAL_NEGATIONS_FILE.is_file():
         return set()
+    # utf-8-sig: Windows editors prepend a BOM, which would otherwise ride along
+    # on the first negation and make it "not a negation". A file that is not
+    # UTF-8 at all (PowerShell 5.1's `>` and Out-File write UTF-16) is reported
+    # like any other unreadable guarded file, never as a traceback.
     try:
-        raw = LOCAL_NEGATIONS_FILE.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        errors.append(f".github/security-guards-local.txt: unreadable: {exc}")
+        raw = LOCAL_NEGATIONS_FILE.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        errors.append(f".github/security-guards-local.txt: unreadable (must be UTF-8): {exc}")
         return set()
     extra: set[str] = set()
     for number, line in enumerate(raw, start=1):
@@ -677,8 +683,243 @@ def load_local_negations() -> set[str]:
                 "its own tracked paths, never the rule that keeps personal data out of git."
             )
             continue
-        extra.add(line)
+        problem = _local_negation_problem(line[1:])
+        if problem is None:
+            extra.add(line)
+            continue
+        kind, examples = problem
+        if kind == "named":
+            path, rule = examples[0]
+            errors.append(
+                f".github/security-guards-local.txt:{number}: {line!r} re-includes {path!r}, "
+                f"which the required personal-data rule {rule!r} covers by its own shape. A "
+                "fork may re-include its own files inside an ignored personal-data folder "
+                "(`!documents/applications/notes.md`), never a file or folder a required "
+                "rule itself names."
+            )
+        elif kind == "syntax":
+            errors.append(
+                f".github/security-guards-local.txt:{number}: {line!r} uses a backslash, a "
+                "[class] or `***`, which this check does not read (git's matcher reads them "
+                "in ways that are easy to get wrong). List each of your own files by its "
+                "path from the repo root instead (`!/leads/.gitkeep`)."
+            )
+        elif kind == "complex":
+            shown = repr(line) if len(line) <= 60 else repr(line[:60]) + "..."
+            errors.append(
+                f".github/security-guards-local.txt:{number}: {shown} is too long or "
+                "has too many `**` segments to compare with the required personal-data rules. "
+                "List each of your own files by its path from the repo root instead "
+                "(`!/leads/.gitkeep`)."
+            )
+        else:
+            listed = ", ".join(f"{path!r} ({rule!r})" for path, rule in examples)
+            errors.append(
+                f".github/security-guards-local.txt:{number}: {line!r} can re-include files "
+                f"that required personal-data rules ignore, for example {listed}. "
+                "List each of your own files by its path from the repo root instead "
+                "(`!/leads/.gitkeep`)."
+            )
     return extra
+
+
+def _local_negation_problem(pattern: str) -> tuple[str, list[tuple[str, str]]] | None:
+    """Why a fork-local negation may not be allowed: (kind, [(path, rule), ...]), or None.
+
+    Text comparison cannot see `!**/job_search_tracker.csv`, `!*.png` or `!*` as
+    re-including what a required rule ignores, so the patterns are compared as
+    patterns:
+    - "syntax": a backslash, a [class] or a run of three or more stars. git's
+      matcher reads each in ways that are easy to get wrong (an escaped `/` is a
+      separator, `[!]]` and `[[:alpha:]]` are classes, `***` is `**`), and no fork
+      needs one to name its own files, so the line is refused unread;
+    - "complex": too long, or too many `**` segments (each `/**/` doubles the
+      comparison); refused unread for the same reason;
+    - "pattern": a wildcard (`*`, `**`, `?`), or no slash (so it matches at any
+      depth), and some path matches both it and a required rule; up to three
+      (example, rule) pairs;
+    - "named": a path from the repo root with no wildcard names one file or
+      folder, which is what this file is for, and is allowed inside a folder a
+      required rule ignores recursively (`documents/applications/notes.md`), but
+      not when a required rule covers that path by its own shape: a CV, the real
+      seen_jobs.json, a folder a rule ignores as a whole; one (path, rule) pair.
+    Matching folds case, as Windows and macOS checkouts do.
+    """
+    while pattern.startswith("./"):
+        pattern = "/" + pattern[2:]
+    if _BACKSLASH in pattern or "[" in pattern or "***" in pattern:
+        return ("syntax", [])
+    if (
+        len(pattern) > _MAX_NEGATION_LENGTH
+        or pattern.split("/").count("**") > _MAX_DOUBLE_STAR_SEGMENTS
+    ):
+        return ("complex", [])
+    if _is_literal_path(pattern):
+        path = pattern.strip("/")
+        here = _literal_tokens(path)
+        below = _literal_tokens(path + "/" + _PROBE_NAME)
+        for rule, variants in _REQUIRED_PATTERN_VARIANTS:
+            if any(_overlap(here, v) is not None for v in variants) and not any(
+                _overlap(below, v) is not None for v in variants
+            ):
+                return ("named", [(path, rule)])
+        return None
+    mine = _pattern_variants(pattern)
+    hits: list[tuple[str, str]] = []
+    for rule, variants in _REQUIRED_PATTERN_VARIANTS:
+        example = next(
+            (e for m in mine for r in variants if (e := _overlap(m, r)) is not None), None
+        )
+        if example is not None:
+            hits.append((example, rule))
+            if len(hits) == 3:
+                break
+    return ("pattern", hits) if hits else None
+
+
+# A .gitignore pattern as token sequences, for the syntax the check reads:
+# literals, `?`, `*` and `**`. A token is ("c", negated, chars, preferred) for one
+# character - a literal or `?`; `/` only ever matches a literal slash - or
+# ("*", charset) for a run of characters: `*` stops at `/`, `**` does not.
+_BACKSLASH = chr(92)
+_PROBE_NAME = "securityguardsprobe"
+_MAX_NEGATION_LENGTH = 200
+_MAX_DOUBLE_STAR_SEGMENTS = 3
+_SLASH = ("c", False, frozenset("/"), "/")
+_NOT_SLASH = ("c", True, frozenset("/"), None)
+_ANYTHING = ("c", True, frozenset(), None)
+_STAR = ("*", _NOT_SLASH)
+_DOUBLE_STAR = ("*", _ANYTHING)
+
+
+def _is_literal_path(pattern: str) -> bool:
+    """No wildcard, and a slash before the end, so git anchors it."""
+    return not any(ch in pattern for ch in "*?[") and "/" in pattern.rstrip("/")
+
+
+def _char(ch: str) -> tuple:
+    return ("c", False, frozenset({ch.lower(), ch.upper()}) - {"/"}, ch)
+
+
+def _literal_tokens(path: str) -> tuple:
+    return tuple(_SLASH if ch == "/" else _char(ch) for ch in path)
+
+
+def _segment_tokens(segment: str) -> list:
+    tokens: list = []
+    i = 0
+    while i < len(segment):
+        ch = segment[i]
+        if ch == "*":
+            run = i
+            while i < len(segment) and segment[i] == "*":
+                i += 1
+            # `**` inside a segment ("documents**") is documented as a plain `*`,
+            # as git 2.56 treats it, yet git 2.40 lets it cross `/`; a fork may
+            # run either, and the wider reading can only refuse more.
+            tokens.append(_DOUBLE_STAR if i - run > 1 else _STAR)
+            continue
+        tokens.append(_NOT_SLASH if ch == "?" else _char(ch))
+        i += 1
+    return tokens
+
+
+def _pattern_variants(pattern: str) -> list[tuple]:
+    """The token sequences one .gitignore pattern matches paths with.
+
+    `**` as a whole segment follows git: a leading `**/` is any folder or none, a
+    middle `/**/` is zero or more folders, a trailing `/**` is everything inside. A
+    pattern with no slash before its end matches at any depth. A trailing `/`
+    (folders only) is treated as matching files too, which can only refuse more.
+    """
+    body = pattern.rstrip("/")
+    anchored = "/" in body
+    segments = body.lstrip("/").split("/")
+    variants: list[list] = [[]]
+    for index, segment in enumerate(segments):
+        last = index == len(segments) - 1
+        if segment == "**":
+            options = [[_DOUBLE_STAR]] if last else [[], [_DOUBLE_STAR, _SLASH]]
+        else:
+            options = [_segment_tokens(segment) + ([] if last else [_SLASH])]
+        variants = [v + o for v in variants for o in options]
+    if not anchored:
+        variants += [[_DOUBLE_STAR, _SLASH] + v for v in variants]
+    return [tuple(v) for v in variants]
+
+
+def _meet(token: tuple, preferred_from: tuple) -> str | None:
+    """A character both single-character tokens match, preferring the second's own."""
+    _, neg_a, set_a, pref_a = token
+    _, neg_b, set_b, pref_b = preferred_from
+
+    def ok(ch: str) -> bool:
+        return (ch in set_a) != neg_a and (ch in set_b) != neg_b
+
+    for ch in (pref_b, pref_a):
+        if ch is not None and ok(ch):
+            return ch
+    if not neg_a:
+        candidates = sorted(set_a, key=lambda c: (c != c.lower(), c))
+    elif not neg_b:
+        candidates = sorted(set_b, key=lambda c: (c != c.lower(), c))
+    else:
+        # Both are `?` or a star's run: anything but `/` (and `/` itself for `**`).
+        candidates = sorted(set(_PROBE_NAME))
+    return next((ch for ch in candidates if ok(ch)), None)
+
+
+def _overlap(a: tuple, b: tuple) -> str | None:
+    """A path both token sequences match, or None if there is none.
+
+    The usual two-pointer search over wildcard patterns: a run token may match
+    nothing, or take one character the other side also matches and stay. When both
+    sides are runs, one may end first or both take a character together. The path is
+    a real one: no empty folder name, no leading or trailing slash, so a `*` that
+    stands for a whole folder name matches at least one character.
+    """
+    seen: dict[tuple[int, int, bool], str | None] = {}
+
+    def step(ch: str | None, after_slash: bool, i: int, j: int) -> str | None:
+        if ch is None or (ch == "/" and after_slash):
+            return None
+        rest = go(i, j, ch == "/")
+        return None if rest is None else ch + rest
+
+    def go(i: int, j: int, after_slash: bool) -> str | None:
+        key = (i, j, after_slash)
+        if key in seen:
+            return seen[key]
+        seen[key] = None
+        ta = a[i] if i < len(a) else None
+        tb = b[j] if j < len(b) else None
+        result: str | None = None
+        if ta is None and tb is None:
+            result = None if after_slash else ""
+        elif ta is not None and ta[0] == "*":
+            result = go(i + 1, j, after_slash)
+            if result is None and tb is not None:
+                if tb[0] == "*":
+                    result = go(i, j + 1, after_slash)
+                    if result is None:
+                        result = step(_meet(ta[1], tb[1]), after_slash, i, j)
+                else:
+                    result = step(_meet(ta[1], tb), after_slash, i, j + 1)
+        elif tb is not None and tb[0] == "*":
+            result = go(i, j + 1, after_slash)
+            if result is None and ta is not None:
+                result = step(_meet(tb[1], ta), after_slash, i + 1, j)
+        elif ta is not None and tb is not None:
+            result = step(_meet(ta, tb), after_slash, i + 1, j + 1)
+        seen[key] = result
+        return result
+
+    return go(0, 0, True)
+
+
+_REQUIRED_PATTERN_VARIANTS = [
+    (rule, _pattern_variants(rule)) for rule in REQUIRED_IGNORE_RULES if not rule.startswith("!")
+]
 
 
 def check_local_negations_absent_upstream() -> None:
