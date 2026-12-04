@@ -6,12 +6,15 @@
 - A value a pull request controls never appears expanded inside a `run:`
   script (`template-injection`): `matrix.tool`, which `cli-checks` discovers
   from directory names, and the PR title, which `pr-title` checks.
+- The portal CLI matrix waits for the security guard and installs without
+  running lifecycle scripts.
 """
 import unittest
 from pathlib import Path
 
 UNTRUSTED = ("${{ matrix.tool }}", "${{ github.event.pull_request.title }}")
-WORKFLOWS = sorted((Path(__file__).resolve().parent.parent / ".github" / "workflows").glob("*.yml"))
+WORKFLOW_DIR = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+WORKFLOWS = sorted(WORKFLOW_DIR.glob("*.yml"))
 
 
 def indent(line: str) -> int:
@@ -58,6 +61,22 @@ class WorkflowHardeningTests(unittest.TestCase):
                 for value in UNTRUSTED:
                     with self.subTest(workflow=path.name, line=i, value=value):
                         self.assertNotIn(value, script)
+
+    def test_cli_install_waits_for_guards_and_disables_lifecycle_scripts(self):
+        workflow = (WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8")
+        _, header, remainder = workflow.partition("\n  cli-checks:\n")
+        self.assertTrue(header, "cli-checks job is missing")
+        job = []
+        for line in remainder.splitlines():
+            if line.strip() and indent(line) <= 2:
+                break
+            job.append(line)
+
+        with self.subTest(requirement="security guard dependency"):
+            self.assertIn("    needs: [discover-clis, lint, security-guards]", job)
+        with self.subTest(requirement="lifecycle scripts disabled"):
+            self.assertIn("      - run: bun install --ignore-scripts", job)
+
 
 if __name__ == "__main__":
     unittest.main()
