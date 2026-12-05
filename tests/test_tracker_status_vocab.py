@@ -34,14 +34,14 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-COMMANDS = REPO / ".claude" / "commands"
+SKILLS = REPO / ".agents" / "skills"
 
-OUTCOME = COMMANDS / "outcome.md"
-GMAIL_SYNC = COMMANDS / "gmail-sync.md"
-HTML_REPORT = COMMANDS / "html-report.md"
-NOTION_SYNC = COMMANDS / "notion-sync.md"
-APPLY = COMMANDS / "apply.md"
-INTERVIEW = COMMANDS / "interview.md"
+OUTCOME = SKILLS / "outcome" / "SKILL.md"
+GMAIL_SYNC = SKILLS / "gmail-sync" / "SKILL.md"
+HTML_REPORT = SKILLS / "html-report" / "SKILL.md"
+NOTION_SYNC = SKILLS / "notion-sync" / "SKILL.md"
+APPLY = SKILLS / "apply" / "references" / "verification-and-tracking.md"
+INTERVIEW = SKILLS / "interview" / "SKILL.md"
 
 VOCAB_ANCHOR = "## Tracker status vocabulary"
 

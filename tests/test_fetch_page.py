@@ -217,12 +217,12 @@ class SchemeAndPathGuards(FetchPageFixture):
 
     def test_refuses_out_through_a_symlink_into_the_repo(self):
         repo = Path(fetch_page.ROOT)
-        link = self.tmp / "claude-dir"
+        link = self.tmp / "agents-dir"
         try:
-            link.symlink_to(repo / ".claude", target_is_directory=True)
+            link.symlink_to(repo / ".agents", target_is_directory=True)
         except OSError as exc:
             self.skipTest(f"symlinks unavailable: {exc}")
-        target = repo / ".claude" / f"fetch_page_test_{os.getpid()}.md"
+        target = repo / ".agents" / f"fetch_page_test_{os.getpid()}.md"
         self.addCleanup(lambda: target.unlink(missing_ok=True))
         code, out, err = self.run_main(f"{self.base}/ok.html", "--out", str(link / target.name))
         self.assertEqual(code, 2, err)

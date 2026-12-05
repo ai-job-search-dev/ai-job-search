@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GET a page with browser headers: the 403 retry from 09-web-research.md.
 
-WebFetch sends a bot-identifying user agent and many corporate, bank and
+Automated web fetchers often send a bot-identifying user agent and many corporate, bank and
 recruiter sites answer it with 403 while serving the same page to a browser.
 This script is the retry. It exists as a script, rather than as a documented
 curl command, so that the workflow's pre-approved grant can name

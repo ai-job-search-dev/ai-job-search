@@ -7,7 +7,7 @@ This script:
 1. Identifies the upstream remote (defaults to 'upstream', falls back to 'origin').
 2. Fetches the latest commits from the upstream remote.
 3. Compares the 'framework_version' in your local files under
-   .claude/skills/job-application-assistant/ with those in the upstream remote.
+   .agents/skills/job-application-assistant/references/ with those in the upstream remote.
 4. Alerts you if a file has been updated upstream with a newer version.
 """
 
@@ -22,17 +22,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FRAMEWORK_FILES = [
-    ".claude/skills/job-application-assistant/01-candidate-profile.md",
-    ".claude/skills/job-application-assistant/02-behavioral-profile.md",
-    ".claude/skills/job-application-assistant/03-writing-style.md",
-    ".claude/skills/job-application-assistant/04-job-evaluation.md",
-    ".claude/skills/job-application-assistant/05-cv-templates.md",
-    ".claude/skills/job-application-assistant/06-cover-letter-templates.md",
-    ".claude/skills/job-application-assistant/07-interview-prep.md",
-    ".claude/skills/job-application-assistant/08-application-forms.md",
-    ".claude/skills/job-application-assistant/09-web-research.md",
-    ".claude/skills/job-application-assistant/10-echo-traps.md",
-    ".claude/skills/job-application-assistant/SKILL.md",
+    ".agents/skills/job-application-assistant/references/01-candidate-profile.md",
+    ".agents/skills/job-application-assistant/references/02-behavioral-profile.md",
+    ".agents/skills/job-application-assistant/references/03-writing-style.md",
+    ".agents/skills/job-application-assistant/references/04-job-evaluation.md",
+    ".agents/skills/job-application-assistant/references/05-cv-templates.md",
+    ".agents/skills/job-application-assistant/references/06-cover-letter-templates.md",
+    ".agents/skills/job-application-assistant/references/07-interview-prep.md",
+    ".agents/skills/job-application-assistant/references/08-application-forms.md",
+    ".agents/skills/job-application-assistant/references/09-web-research.md",
+    ".agents/skills/job-application-assistant/references/10-echo-traps.md",
     "AGENTS.md",
 ]
 

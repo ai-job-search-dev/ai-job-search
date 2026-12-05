@@ -18,18 +18,16 @@ except ImportError:
     _HAVE_YAML = False
 
 REPO = Path(__file__).resolve().parent.parent
-COMMAND = REPO / ".claude" / "commands" / "notion-sync.md"
+COMMAND = REPO / ".agents" / "skills" / "notion-sync" / "SKILL.md"
 GITIGNORE = REPO / ".gitignore"
 
 
 class NotionSyncCommandSpec(unittest.TestCase):
     def test_command_file_exists_with_lint_compliant_header(self):
-        self.assertTrue(COMMAND.is_file(), "command spec missing")
-        first_line = COMMAND.read_text(encoding="utf-8").splitlines()[0]
-        self.assertTrue(
-            first_line.startswith("# /notion-sync"),
-            f"header must start with '# /notion-sync' (lint_skills.py enforces it), got: {first_line!r}",
-        )
+        self.assertTrue(COMMAND.is_file(), "skill spec missing")
+        text = COMMAND.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---\n"), "skill spec must start with YAML frontmatter")
+        self.assertIn("\n# /notion-sync", text, "spec must include '# /notion-sync' heading")
 
     def test_command_file_is_substantive(self):
         text = COMMAND.read_text(encoding="utf-8")

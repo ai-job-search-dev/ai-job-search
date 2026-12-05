@@ -5,21 +5,24 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXPAND_COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "expand.md"
-BEHAVIORAL_PROFILE = REPO_ROOT / ".claude" / "skills" / "job-application-assistant" / "02-behavioral-profile.md"
+EXPAND_COMMAND_FILE = REPO_ROOT / ".agents" / "skills" / "expand" / "SKILL.md"
+BEHAVIORAL_PROFILE = (
+    REPO_ROOT
+    / ".agents"
+    / "skills"
+    / "job-application-assistant"
+    / "references"
+    / "02-behavioral-profile.md"
+)
 
 
 class ExpandCommandTests(unittest.TestCase):
     def test_expand_command_file_exists(self):
-        self.assertTrue(EXPAND_COMMAND_FILE.exists(), "expand.md must exist under .claude/commands/")
+        self.assertTrue(EXPAND_COMMAND_FILE.exists(), "SKILL.md must exist under .agents/skills/expand/")
 
     def test_expand_command_file_starts_with_correct_header(self):
         text = EXPAND_COMMAND_FILE.read_text(encoding="utf-8")
-        first_line = text.lstrip().splitlines()[0]
-        self.assertTrue(
-            first_line.startswith("# /expand"),
-            f"Command file must start with '# /expand', got: {first_line!r}",
-        )
+        self.assertIn("\n# /expand", text, "Skill file must contain '# /expand' heading")
 
     def test_expand_covers_all_discovery_sources(self):
         text = EXPAND_COMMAND_FILE.read_text(encoding="utf-8")

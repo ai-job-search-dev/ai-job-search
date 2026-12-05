@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 REPO = Path(__file__).resolve().parent.parent
-APPLY_COMMAND_FILE = REPO / ".claude" / "commands" / "apply.md"
+APPLY_COMMAND_FILE = REPO / ".agents" / "skills" / "apply" / "SKILL.md"
 SKILLS_DIR = REPO / ".agents" / "skills"
 
 # A host literal in a CLI source file. Portal CLIs build every request URL from
@@ -151,7 +151,7 @@ class ApplyPostingGateWiringTests(unittest.TestCase):
         self.step0 = re.search(r"## Step 0: Parse Input(.*?)(?=## Step 1:)", self.text, re.DOTALL).group(1)
         self.step1 = re.search(r"## Step 1: DRAFTER - Evaluate Fit(.*?)(?=## Step 2:)", self.text, re.DOTALL).group(1)
         self.step3 = re.search(r"## Step 3: REVIEWER - Research & Critique(.*?)(?=## Step 4:)", self.text, re.DOTALL).group(1)
-        self.step4 = re.search(r"## Step 4: DRAFTER - Revise Based on Feedback(.*?)(?=## Step 5:)", self.text, re.DOTALL).group(1)
+        self.step4 = re.search(r"## Step 4: DRAFTER - Revise Based on Feedback(.*?)(?=## Steps 5 & 6:)", self.text, re.DOTALL).group(1)
 
     def test_step0_dispatches_posting_fetcher_and_runs_guard(self):
         self.assertIn("posting-fetcher", self.step0, "a URL posting is fetched by the least-privilege agent")
@@ -185,15 +185,15 @@ class ApplyHostVerificationSpecTests(unittest.TestCase):
         self.assertTrue(step1_match, "Step 1 must exist in apply.md")
         self.step1_text = step1_match.group(1)
 
-    def test_step0_documents_portal_cli_detail_before_webfetch(self):
+    def test_step0_documents_portal_cli_detail_before_web_fetch(self):
         self.assertIn("Portal CLI first", self.step0_text)
         self.assertIn("detail", self.step0_text)
-        self.assertIn("WebFetch fallback", self.step0_text)
+        self.assertIn("Web fetch fallback", self.step0_text)
         cli_pos = self.step0_text.find("Portal CLI first")
-        webfetch_pos = self.step0_text.find("WebFetch fallback")
+        web_fetch_pos = self.step0_text.find("Web fetch fallback")
         self.assertNotEqual(cli_pos, -1)
-        self.assertNotEqual(webfetch_pos, -1)
-        self.assertLess(cli_pos, webfetch_pos, "Portal CLI detail must precede WebFetch in apply.md Step 0")
+        self.assertNotEqual(web_fetch_pos, -1)
+        self.assertLess(cli_pos, web_fetch_pos, "Portal CLI detail must precede Web fetch fallback in apply SKILL.md Step 0")
 
     def test_step1_contains_source_host_verification_heading(self):
         self.assertIn("Source Host Verification", self.step1_text)
@@ -354,7 +354,14 @@ class CopiedPortalDiscoveryTests(unittest.TestCase):
 
 class WebResearchEscalationOrderTests(unittest.TestCase):
     def setUp(self):
-        self.research_file = REPO / ".claude" / "skills" / "job-application-assistant" / "09-web-research.md"
+        self.research_file = (
+            REPO
+            / ".agents"
+            / "skills"
+            / "job-application-assistant"
+            / "references"
+            / "09-web-research.md"
+        )
         self.text = self.research_file.read_text(encoding="utf-8")
         match = re.search(r"## Escalation order(.*?)(?=## |\Z)", self.text, re.DOTALL)
         self.assertTrue(match, "Escalation order section must exist in 09-web-research.md")
@@ -362,21 +369,23 @@ class WebResearchEscalationOrderTests(unittest.TestCase):
 
     def test_escalation_order_lists_portal_cli_first(self):
         self.assertIn("Installed portal CLI `detail` command", self.order_text)
-        self.assertIn("WebFetch", self.order_text)
+        self.assertIn("Web fetch / `search_web`", self.order_text)
         portal_pos = self.order_text.find("Installed portal CLI `detail` command")
-        webfetch_pos = self.order_text.find("`WebFetch`")
+        web_fetch_pos = self.order_text.find("Web fetch / `search_web`")
         self.assertNotEqual(portal_pos, -1)
-        self.assertNotEqual(webfetch_pos, -1)
-        self.assertLess(portal_pos, webfetch_pos, "Portal CLI detail must precede WebFetch in escalation order")
+        self.assertNotEqual(web_fetch_pos, -1)
+        self.assertLess(portal_pos, web_fetch_pos, "Portal CLI detail must precede web fetch in escalation order")
 
 
 class RankBatchFetchSpecTests(unittest.TestCase):
     def setUp(self):
-        self.rank_file = REPO / ".claude" / "commands" / "rank.md"
+        self.rank_file = (
+            REPO / ".agents" / "skills" / "rank" / "references" / "scoring-and-state.md"
+        )
         self.text = self.rank_file.read_text(encoding="utf-8")
-        match = re.search(r"## Step 2: Batch-Fetch and Score(.*?)(?=## Step 3:)", self.text, re.DOTALL)
-        self.assertTrue(match, "Step 2 must exist in rank.md")
-        self.step2_text = match.group(1)
+        match = re.search(r"## Step 2 Subagent Instructions.*?(?=## Step 4:)", self.text, re.DOTALL)
+        self.assertTrue(match, "Step 2 Subagent Instructions must exist in scoring-and-state.md")
+        self.step2_text = match.group(0)
 
     def test_rank_step2_documents_portal_cli_detail_fetch(self):
         self.assertIn("detail", self.step2_text)

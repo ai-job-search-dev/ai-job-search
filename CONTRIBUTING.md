@@ -4,7 +4,7 @@ Thanks for considering a contribution! This repo has a deliberate, narrow philos
 
 ## The one rule everything follows from
 
-**This repo is a universal template.** People fork it and adapt it to their own market, language, and profile. Upstream stays market-agnostic, person-agnostic, and Claude Code-native. The corollary: a contribution is judged by fit to this rule first, execution quality second. Well-built but off-policy still gets declined (kindly, with reasons).
+**This repo is a standalone Google Antigravity + Gemini job search framework.** Users clone it into a private repo and adapt it to their own market, language, and profile. The template stays market-agnostic and person-agnostic. The corollary: a contribution is judged by fit to this rule first, execution quality second. Well-built but off-policy still gets declined (kindly, with reasons).
 
 ## What gets merged
 
@@ -17,7 +17,7 @@ Thanks for considering a contribution! This repo has a deliberate, narrow philos
 
 - **Market- or country-specific skills and content.** One country's portal opens the door to every country's portal; there is no principled stopping point. Precedent: [#31] (India), [#39] (France, despite an honest and excellent PR), [#67] (China). No portal skill ships in-tree, country-agnostic ones included: every portal lives in [community-portals](https://github.com/ai-job-search-dev/community-portals), owned by its users through CODEOWNERS. Contribute portals there.
 - **Personal profile data.** The template ships placeholders; your populated profile lives in your fork. CI enforces this (`placeholder-integrity`). Precedent: [#17], [#72].
-- **Alternative-harness ports and duplicate workflow sources.** The markdown specs ARE the implementation; a second copy (another agent CLI, an orchestration layer, a wrapper command) drifts from the first the moment either changes. Precedent: [#44], [#49], [#66].
+- **Alternative-harness ports and duplicate workflow sources.** The markdown specs under `.agents/` ARE the implementation; a second copy (another agent CLI, an orchestration layer, a wrapper command) drifts from the first the moment either changes. Precedent: [#44], [#49], [#66].
 - **Speculative infrastructure.** Complexity must be argued from a problem that exists, not one that might. Precedent: [#63].
 - **Kitchen-sink PRs.** One concern per PR. Bundles get asked to split ([#73]) - and splits get reviewed fast ([#75], [#76] arrived within the hour and were handled same-day).
 
@@ -50,19 +50,12 @@ Market-specific skills are genuinely valuable - they just live in forks, where t
 
 One practical warning: when you open a PR from a fork, GitHub targets this upstream repo by default, not your own - three personalized-fork PRs landed here by accident in a single week ([#155], [#162], [#165]). Check the "base repository" dropdown before publishing.
 
-## Porting to another AI runtime? Forks too
+## Porting or syncing with upstream?
 
-Claude Code is the reference runtime: it is what the maintainer runs daily and what every methodology change is verified on. A parallel command tree for another runtime (Codex, Antigravity, Gemini CLI, ...) would ship untested on every change - CI cannot run those harnesses - and each accepted runtime makes the next one harder to refuse. It is the same arithmetic that keeps market-specific portals out of this repo.
+This fork runs natively on **Google Antigravity + Gemini** using `.agents/skills/`, `.agents/agents/`, `.agents/profile.md`, and `AGENTS.md`:
 
-What upstream maintains for other runtimes instead:
-
-- Portal search skills copied into `.agents/skills/` use the portable Agent Skills format (`SKILL.md` per portal) and are auto-discovered by Codex and Antigravity today.
-- The root `AGENTS.md` points any agent at the canonical workflow specs and the profile entry point.
-- Framework instruction files carry `framework_version` markers, so a runtime fork can track methodology changes precisely (`python3 tools/check_upstream_updates.py`).
-
-Announce your runtime fork in the pinned [Community forks & adaptations](https://github.com/ai-job-search-dev/ai-job-search/discussions/78) discussion and it gets listed alongside the market adaptations. The proven shape is a thin pointer: reference the specs here instead of copying them, so upstream improvements reach your fork on rebase.
-
-This is a decision, not a dogma: if cross-runtime standards mature to the point where these specs run unmodified elsewhere, or the community's center of gravity moves to runtime forks, the trade-off gets re-evaluated. Background: the architecture thread in [Community forks & adaptations](https://github.com/ai-job-search-dev/ai-job-search/discussions/78).
+- Portal search skills copied into `.agents/skills/*-search/` use the portable Agent Skills format (`SKILL.md` per portal) and are auto-discovered by Antigravity.
+- Framework instruction files under `.agents/skills/job-application-assistant/references/` and `AGENTS.md` carry `framework_version` markers (`python3 tools/check_upstream_updates.py`).
 
 ## Practical notes
 

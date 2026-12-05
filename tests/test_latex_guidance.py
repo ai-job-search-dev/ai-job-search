@@ -19,10 +19,17 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SKILL_DIR = REPO / ".claude" / "skills" / "job-application-assistant"
+SKILL_DIR = REPO / ".agents" / "skills" / "job-application-assistant" / "references"
 CV_TEMPLATES = SKILL_DIR / "05-cv-templates.md"
 COVER_TEMPLATES = SKILL_DIR / "06-cover-letter-templates.md"
-APPLY = REPO / ".claude" / "commands" / "apply.md"
+APPLY = (
+    REPO
+    / ".agents"
+    / "skills"
+    / "apply"
+    / "references"
+    / "verification-and-tracking.md"
+)
 EXAMPLE_CV = REPO / "cv" / "main_example.tex"
 EXAMPLE_COVER = REPO / "cover_letters" / "cover_example.tex"
 
@@ -192,7 +199,7 @@ class TestMissingPackageGuidance(unittest.TestCase):
         self.assertIn("never run `sudo`", body.lower(), "the rule must say what to do when an install needs root")
 
     def test_every_compile_loop_points_to_the_rule(self):
-        add_template = REPO / ".claude" / "commands" / "add-template.md"
+        add_template = REPO / ".agents" / "skills" / "add-template" / "SKILL.md"
         for path in (COVER_TEMPLATES, APPLY, add_template):
             with self.subTest(path=path.name):
                 self.assertIn(self.HEADING, path.read_text(encoding="utf-8"))

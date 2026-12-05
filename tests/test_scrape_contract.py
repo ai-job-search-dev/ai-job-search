@@ -5,7 +5,7 @@ the spec itself and compare it against the portal CLIs installed under
 .agents/skills/. None ship upstream (they live in community-portals), so these
 checks run on the portals a fork copies in or builds with /add-portal.
 
-Why this test exists: .claude/skills/job-scraper/SKILL.md Step 2 promises
+Why this test exists: .agents/skills/scrape/SKILL.md Step 2 promises
 "Search output already includes title, company, location, date, and URL" for
 every portal CLI, and Step 4.75's degraded scan flags "company null or empty
 on every result" as a half-working parser. A CLI that quietly stops emitting
@@ -27,7 +27,10 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRAPER_SKILL = REPO_ROOT / ".claude" / "skills" / "job-scraper" / "SKILL.md"
+SCRAPER_SKILL = REPO_ROOT / ".agents" / "skills" / "scrape" / "SKILL.md"
+SCRAPER_SCHEMA = (
+    REPO_ROOT / ".agents" / "skills" / "scrape" / "references" / "seen-jobs-schema.md"
+)
 
 
 def find_portal_clis(skills_dir: Path | None = None) -> list[Path]:
@@ -122,10 +125,10 @@ _STEP4_SCHEMA_BLOCK = re.compile(r"Add ALL fetched jobs.*?```json(.*?)```", re.D
 
 
 def derive_stored_fields() -> frozenset[str]:
-    text = SCRAPER_SKILL.read_text(encoding="utf-8")
+    text = SCRAPER_SCHEMA.read_text(encoding="utf-8")
     match = _STEP4_SCHEMA_BLOCK.search(text)
     if match is None:
-        raise AssertionError("Step 4 seen_jobs.json schema block not found in job-scraper/SKILL.md")
+        raise AssertionError("Step 4 seen_jobs.json schema block not found in seen-jobs-schema.md")
     return frozenset(re.findall(r'"([a-z_]+)":', match.group(1)))
 
 
@@ -167,7 +170,7 @@ class SeenJobsPostingDateTests(unittest.TestCase):
 
     def test_posted_date_semantics_are_documented(self):
         """A stored field the spec never explains gets backfilled by guessing."""
-        text = SCRAPER_SKILL.read_text(encoding="utf-8")
+        text = SCRAPER_SCHEMA.read_text(encoding="utf-8")
         self.assertIn("`posted_date`", text, "posted_date is in the schema but never documented")
         self.assertRegex(
             text,
@@ -176,7 +179,7 @@ class SeenJobsPostingDateTests(unittest.TestCase):
         )
 
 
-RANK_COMMAND = REPO_ROOT / ".claude" / "commands" / "rank.md"
+RANK_COMMAND = REPO_ROOT / ".agents" / "skills" / "rank" / "SKILL.md"
 EMPLOYMENT_TYPES = ("full_time", "part_time", "contract", "freelance")
 
 
@@ -199,14 +202,14 @@ class SeenJobsEmploymentTypeTests(unittest.TestCase):
         )
 
     def test_schema_lists_every_allowed_value_and_null(self):
-        text = SCRAPER_SKILL.read_text(encoding="utf-8")
+        text = SCRAPER_SCHEMA.read_text(encoding="utf-8")
         line = next(l for l in text.splitlines() if l.strip().startswith('"employment_type"'))
         for value in EMPLOYMENT_TYPES:
             self.assertIn(f'"{value}"', line)
         self.assertIn("null", line)
 
     def test_employment_type_semantics_are_documented(self):
-        text = SCRAPER_SKILL.read_text(encoding="utf-8")
+        text = SCRAPER_SCHEMA.read_text(encoding="utf-8")
         self.assertRegex(
             text,
             r"never infer an employment type",
@@ -256,7 +259,7 @@ class SeenJobsDedupContinuityTests(unittest.TestCase):
         )
 
     def test_step4_presentation_mentions_url_deduplication(self):
-        text = SCRAPER_SKILL.read_text(encoding="utf-8")
+        text = SCRAPER_SCHEMA.read_text(encoding="utf-8")
         self.assertRegex(text, r"matched by URL or\s+company\+title")
 
 

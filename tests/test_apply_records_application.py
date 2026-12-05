@@ -27,15 +27,17 @@ except ImportError:
     _HAVE_YAML = False
 
 REPO = Path(__file__).resolve().parent.parent
-COMMANDS = REPO / ".claude" / "commands"
-APPLY = COMMANDS / "apply.md"
-OUTCOME = COMMANDS / "outcome.md"
-GMAIL_SYNC = COMMANDS / "gmail-sync.md"
-HTML_REPORT = COMMANDS / "html-report.md"
-INTERVIEW = COMMANDS / "interview.md"
-NOTION_SYNC = COMMANDS / "notion-sync.md"
-SKILL = REPO / ".claude" / "skills" / "job-application-assistant" / "SKILL.md"
-SCRAPER = REPO / ".claude" / "skills" / "job-scraper" / "SKILL.md"
+SKILLS = REPO / ".agents" / "skills"
+APPLY = SKILLS / "apply" / "references" / "verification-and-tracking.md"
+APPLY_SKILL = SKILLS / "apply" / "SKILL.md"
+OUTCOME = SKILLS / "outcome" / "SKILL.md"
+OUTCOME_ARCHIVE = SKILLS / "outcome" / "references" / "archive-schema.md"
+GMAIL_SYNC = SKILLS / "gmail-sync" / "SKILL.md"
+HTML_REPORT = SKILLS / "html-report" / "SKILL.md"
+INTERVIEW = SKILLS / "interview" / "SKILL.md"
+NOTION_SYNC = SKILLS / "notion-sync" / "SKILL.md"
+SKILL = SKILLS / "job-application-assistant" / "SKILL.md"
+SCRAPER = SKILLS / "scrape" / "SKILL.md"
 DOCS_README = REPO / "documents" / "README.md"
 
 TRACKER_HEADER = (
@@ -257,7 +259,7 @@ class ApplyArchivesThePosting(unittest.TestCase):
     """Step 6b must also write the posting text it is holding to the archive."""
 
     CASES = [
-        (APPLY, "## Step 0: Parse Input",
+        (APPLY_SKILL, "## Step 0: Parse Input",
          "full posting text verbatim",
          "by Step 6b the model may hold only a summary, so the archive gets a "
          "paraphrase - what /outcome Step 3.2 forbids"),
@@ -328,7 +330,7 @@ class DeadlineSurvivesEveryWrite(unittest.TestCase):
         (OUTCOME, "## Step 1: Load State and Identify the Application",
          "append `,deadline` to the header line only",
          "the two commands must migrate identically, or whichever runs first sets the schema"),
-        (APPLY, "## Step 0: Parse Input", "application deadline",
+        (APPLY_SKILL, "## Step 0: Parse Input", "application deadline",
          "Step 6b's value is supposed to come from Step 0's extraction, so the extraction "
          "must be stated where the posting text is still held in full"),
         (APPLY, "### Step 6b: Record the Application", "Never guess one",
@@ -408,11 +410,11 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
     ROLES = ("Data Scientist", "ML Engineer", "ML Engineer II")
 
     CASES = [
-        (OUTCOME, "## Step 3: Archive the Application Materials",
+        (OUTCOME_ARCHIVE, "## Step 3 Archive File Rules",
          "by the **Subfolder naming** rule in `documents/README.md`",
          "the archive locator must derive the stem by the one documented rule, "
          "not invent a second derivation that drifts from it"),
-        (OUTCOME, "## Step 3: Archive the Application Materials",
+        (OUTCOME_ARCHIVE, "## Step 3 Archive File Rules",
          "Never widen those globs to the company alone",
          "without the prohibition the next edit relaxes the glob when it finds "
          "no match, which is exactly the wrong-file-recorded-as-submitted case"),
@@ -451,7 +453,7 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
 
     def test_the_cv_glob_selects_the_row_s_own_role(self):
         on_disk = self.drafted_files()
-        for path, heading in ((OUTCOME, "## Step 3: Archive the Application Materials"),
+        for path, heading in ((OUTCOME_ARCHIVE, "## Step 3 Archive File Rules"),
                               (INTERVIEW, "## Step 1: Load the Application Context")):
             cv_glob = next(g for g in self.globs(path, heading) if g.startswith("cv/"))
             for role, expected in zip(self.ROLES, on_disk):
@@ -471,7 +473,7 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
         /add-template permits .typ, and /apply records that actual source path
         in the tracker. An archive suffix must not relabel Typst source as TeX.
         """
-        body = section(OUTCOME, "## Step 3: Archive the Application Materials")
+        body = section(OUTCOME_ARCHIVE, "## Step 3 Archive File Rules")
         destinations = re.search(r"\*\*`(cv_draft[^`]+)` and `(cover_letter[^`]+)`\*\*", body)
         self.assertIsNotNone(destinations, "the archive must name both destination sources")
         for extension, content in ((".tex", b"\\documentclass{article}\n"),
@@ -495,7 +497,7 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
         """`/add-template` makes `.typ` a real output; a hardcoded `.tex` misses it."""
         on_disk = self.drafted_files(ext=".typ")
         cv_glob = next(
-            g for g in self.globs(OUTCOME, "## Step 3: Archive the Application Materials")
+            g for g in self.globs(OUTCOME_ARCHIVE, "## Step 3 Archive File Rules")
             if g.startswith("cv/")
         )
         hits = fnmatch.filter(on_disk, self.resolve(cv_glob, self.ROLES[0]))
@@ -531,7 +533,7 @@ class ArchiveNameIsOnePathComponent(unittest.TestCase):
          "by the **Subfolder naming** rule in `documents/README.md`",
          "Step 1.4 is the derivation every other writer cites; paraphrasing "
          "the rule here is how the two copies drifted apart originally"),
-        (APPLY, "### Requirement coverage (both documents)",
+        (APPLY_SKILL, "### Requirement coverage (both documents)",
          "the same rule `/outcome` Step 1.4 uses",
          "CV and cover-letter filenames use the same unsanitised values; a "
          "`/` there sends the draft to a path lualatex never writes a PDF "

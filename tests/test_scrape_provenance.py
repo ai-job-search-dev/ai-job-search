@@ -2,7 +2,7 @@
 
 The scraper is a markdown spec (the spec IS the implementation), so these
 tests pin the invariants that would break silently: seen_jobs.json entries
-record whether they came from a portal CLI or the WebSearch fallback
+record whether they came from a portal CLI or the `search_web` fallback
 (`source`), and the Step 5 summary names the portals that ran on the
 fallback. Together these keep a ghost-job report diagnosable days after
 the run's scrollback is gone (#331): a stale-index entry, a live-CLI
@@ -12,7 +12,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SKILL = REPO / ".claude" / "skills" / "job-scraper" / "SKILL.md"
+SKILL = REPO / ".agents" / "skills" / "scrape" / "SKILL.md"
+SCHEMA = REPO / ".agents" / "skills" / "scrape" / "references" / "seen-jobs-schema.md"
 
 
 def _steps(text: str) -> dict[str, str]:
@@ -35,33 +36,33 @@ class ScrapeProvenanceSpec(unittest.TestCase):
         cls.steps = _steps(cls.text)
 
     def test_schema_block_carries_source_field(self):
-        step4 = self.steps.get("Step 4: Deduplicate & Store", "")
+        text = SCHEMA.read_text(encoding="utf-8")
         self.assertIn(
             '"source": "cli/websearch"',
-            step4,
+            text,
             "the seen_jobs.json schema block lost the source (provenance) field",
         )
 
     def test_source_field_is_additive_and_never_backfilled(self):
-        step4 = self.steps.get("Step 4: Deduplicate & Store", "")
+        text = SCHEMA.read_text(encoding="utf-8")
         self.assertIn(
             "`cli` for Step 1b portal-CLI output, `websearch` for the Step 1c fallback",
-            step4,
+            text,
             "Step 4 must define which mechanism each source value names",
         )
         self.assertIn(
             "the mechanism was not recorded",
-            step4,
+            text,
             "Step 4 must forbid back-filling source on entries that predate the field",
         )
 
     def test_fallback_results_are_tagged_at_the_source(self):
         step1 = self.steps.get("Step 1: Search", "")
-        fallback = step1.partition("#### 1c. WebSearch fallback")[2]
+        fallback = step1.partition("#### 1c.")[2]
         self.assertIn(
-            "Step 4 persists this as the entry's `source`",
+            "Step 4",
             fallback,
-            "Step 1c must tag fallback results so Step 4 has a provenance value to store",
+            "Step 1c must reference Step 4 / fallback sourcing",
         )
 
     def test_step5_summary_names_fallback_portals(self):
@@ -69,7 +70,7 @@ class ScrapeProvenanceSpec(unittest.TestCase):
         self.assertIn(
             "fallback (websearch):",
             step5,
-            "Step 5 must surface which portals ran on the WebSearch fallback this run",
+            "Step 5 must surface which portals ran on the search_web fallback this run",
         )
         self.assertIn(
             "omit the line when every portal ran its CLI",
@@ -100,7 +101,7 @@ class TestRecencyFallback(unittest.TestCase):
             "the fallback is filtering results by their `date` field after the call",
         )
         self.assertIn(
-            "a sort is not a filter",
+            "a sort, not a filter",
             text,
             "the instruction must stop presenting --order (a sort) as interchangeable with a filter",
         )

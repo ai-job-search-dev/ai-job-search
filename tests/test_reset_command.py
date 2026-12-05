@@ -41,8 +41,9 @@ except ImportError:  # `python -m unittest discover -s tests` imports test modul
     from _upstream import is_upstream_checkout
 
 REPO = Path(__file__).resolve().parent.parent
-RESET = REPO / ".claude" / "commands" / "reset.md"
-SETUP = REPO / ".claude" / "commands" / "setup.md"
+RESET = REPO / ".agents" / "skills" / "reset" / "SKILL.md"
+RESET_TEMPLATES = REPO / ".agents" / "skills" / "reset" / "references" / "reset-templates.md"
+SETUP = REPO / ".agents" / "skills" / "setup" / "references" / "onboarding-paths.md"
 BASH = find_bash()
 
 
@@ -87,7 +88,7 @@ class TestResetCoversEveryDocumentsSubfolder(unittest.TestCase):
         # Exercise the deletion contract, rather than requiring one particular
         # spelling of rm. Keep deriving the folder set from git so a newly
         # tracked document root still has to be handled by the real command.
-        section = self.text.split("### Documents reset", 1)[1]
+        section = RESET_TEMPLATES.read_text(encoding="utf-8").split("## Documents Cleanup (POSIX shell)", 1)[1]
         script = re.search(r"```bash\n(.*?)```", section, re.S).group(1)
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -111,21 +112,15 @@ def section(text: str, start: str, end: str) -> str:
 
 
 def setup_step3_skill_files():
-    """Skill files /setup Step 3 populates, derived from its own headings.
-
-    Step 3's targets are written as '### <n>. <verb> `<target>`', where the
-    target is either a bare filename resolved against .claude/skills/ or a
-    repo-relative path. Non-skill targets (CLAUDE.md, cv/main_example.tex)
-    are dropped: /reset profile's scope is skill files only.
-    """
-    step3 = section(SETUP.read_text(encoding="utf-8"), "## Step 3:", "## Step 4:")
+    """Skill files /setup Step 3 populates, derived from its own headings."""
+    step3 = SETUP.read_text(encoding="utf-8").split("## Step 3:", 1)[1]
     files = set()
     for target in re.findall(r"^###\s+\d+\.\s+\w+\s+`([^`]+)`", step3, re.MULTILINE):
         if (REPO / target).exists():
-            if target.startswith(".claude/skills/"):
+            if target.startswith(".agents/skills/"):
                 files.add(Path(target).name)
             continue
-        matches = list((REPO / ".claude" / "skills").glob(f"*/{target}"))
+        matches = list((REPO / ".agents" / "skills").glob(f"**/{target}"))
         if matches:
             files.add(Path(target).name)
     return files
@@ -185,14 +180,9 @@ class TestResetCoversPathAInferredContent(unittest.TestCase):
         self.assertEqual(mislabeled, [], f"listed as framework-only, but Path A writes candidate data into: {mislabeled}")
 
     def test_execution_removes_every_section_path_a_adds(self):
-        """Each heading must be named in the Step 3 instruction for its own file.
-
-        An instruction runs from its '**For `<file>`**' line to the next one, so
-        a heading attached to another file's instruction does not count.
-        """
-        execution = section(self.text, "### Profile reset", "### Documents reset")
+        execution = RESET_TEMPLATES.read_text(encoding="utf-8")
         blocks = {}
-        for match in re.finditer(r"^\*\*For `(?:[^`]*/)?([^`/]+)`\*\*(.*?)(?=^\*\*For `|\Z)", execution, re.S | re.M):
+        for match in re.finditer(r"^### `(?:[^`]*/)?([^`/]+)`(.*?)(?=^### `|\Z)", execution, re.S | re.M):
             blocks[match.group(1)] = blocks.get(match.group(1), "") + match.group(2)
         missing = sorted(
             f"{name}: {heading}"
@@ -227,7 +217,7 @@ class TestResetCoversEveryPersonalizedSkillFile(unittest.TestCase):
         )
 
     def test_execution_clears_every_personalized_skill_file(self):
-        execution = section(self.text, "### Profile reset", "### Documents reset")
+        execution = RESET_TEMPLATES.read_text(encoding="utf-8")
         missing = sorted(f for f in self.files if f not in execution)
         self.assertEqual(
             missing,
@@ -254,16 +244,18 @@ class TestResetCoversEveryPersonalizedSkillFile(unittest.TestCase):
             f"{mislabeled}",
         )
 
-SKILL_DIR = REPO / ".claude" / "skills" / "job-application-assistant"
+SKILL_DIR = REPO / ".agents" / "skills" / "job-application-assistant" / "references"
 
 
 def skeleton_step(reset_text, filename):
     """(instruction sentence, fenced markdown) /reset uses to rewrite `filename` in Step 3."""
-    marker = f"**For `{filename}`**"
-    start = reset_text.index(marker)
-    fence_open = reset_text.index("```markdown", start)
-    fence_close = reset_text.index("```", fence_open + len("```markdown"))
-    return reset_text[start:fence_open], reset_text[fence_open + len("```markdown"):fence_close]
+    marker = f"### `{filename}`"
+    templates = RESET_TEMPLATES.read_text(encoding="utf-8")
+    start = templates.index(marker)
+    fence_open = templates.index("```markdown", start)
+    fence_close = templates.index("```", fence_open + len("```markdown"))
+    preamble = reset_text + "\n" + templates[templates.index("## Profile Reset Skeletons"):start]
+    return preamble, templates[fence_open + len("```markdown"):fence_close]
 
 
 def skeleton_block(reset_text, filename):
@@ -390,21 +382,21 @@ class TestResetTargetsTheHeadingsTheShippedFilesHave(unittest.TestCase):
         self.assertNotIn("[LANGUAGE]", block, "a reset must not reintroduce a placeholder data row")
 
     def test_partial_anchors_exist_in_the_files_they_target(self):
-        # (reset.md anchor phrase, file, heading the replacement must re-emit)
+        templates = RESET_TEMPLATES.read_text(encoding="utf-8")
         cases = (
             (
-                r"locate the section that begins with the line `([^`]+)`",
+                r"Replace the section starting `([^`]+)`",
                 "05-cv-templates.md",
             ),
             (
-                r"The entire `([^`]+)` section",
+                r"Remove `([^`]+)`",
                 "07-interview-prep.md",
             ),
         )
         for pattern, filename in cases:
             with self.subTest(file=filename):
-                match = re.search(pattern, self.reset)
-                self.assertIsNotNone(match, f"reset.md no longer states its anchor for {filename}")
+                match = re.search(pattern, templates)
+                self.assertIsNotNone(match, f"reset-templates.md no longer states its anchor for {filename}")
                 anchor = match.group(1)
                 shipped = (SKILL_DIR / filename).read_text(encoding="utf-8")
                 self.assertIn(
@@ -414,7 +406,7 @@ class TestResetTargetsTheHeadingsTheShippedFilesHave(unittest.TestCase):
                     "the wipe would silently find nothing",
                 )
                 # The replacement block re-emits the anchor line so the heading survives the wipe.
-                step = self.reset[match.start():]
+                step = templates[match.start():]
                 block_start = step.index("```markdown") + len("```markdown")
                 block = step[block_start: step.index("```", block_start)]
                 self.assertIn(anchor, block, f"the replacement for {filename} must keep the heading {anchor!r}")
@@ -433,8 +425,8 @@ class TestResetRestoresEveryJobEvaluationValue(unittest.TestCase):
     """
 
     def setUp(self):
-        self.reset = RESET.read_text(encoding="utf-8")
-        self.instruction = section(self.reset, "**For `04-job-evaluation.md`**", "**For `05-cv-templates.md`**")
+        templates = RESET_TEMPLATES.read_text(encoding="utf-8")
+        self.instruction = section(templates, "### `04-job-evaluation.md`", "### `05-cv-templates.md`")
         self.evaluation = (SKILL_DIR / "04-job-evaluation.md").read_text(encoding="utf-8")
 
     def test_reset_restores_every_shipped_placeholder(self):

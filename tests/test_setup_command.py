@@ -19,8 +19,9 @@ except ImportError:  # `python -m unittest discover -s tests` imports test modul
     from _upstream import is_upstream_checkout
 
 REPO = Path(__file__).resolve().parent.parent
-COMMAND = REPO / ".claude" / "commands" / "setup.md"
-SKILL_DIR = REPO / ".claude" / "skills" / "job-application-assistant"
+COMMAND = REPO / ".agents" / "skills" / "setup" / "references" / "onboarding-paths.md"
+SETUP_SKILL = REPO / ".agents" / "skills" / "setup" / "SKILL.md"
+SKILL_DIR = REPO / ".agents" / "skills" / "job-application-assistant" / "references"
 CV_TEMPLATES = SKILL_DIR / "05-cv-templates.md"
 COVER_TEMPLATES = SKILL_DIR / "06-cover-letter-templates.md"
 
@@ -68,7 +69,7 @@ class SetupStep3ContactBlocks(unittest.TestCase):
             self.assertIn(token, body, f"the 06 substep must name {token} as something to replace")
 
     def test_completion_summary_lists_the_cover_letter_templates(self):
-        step4 = _sections(COMMAND.read_text(encoding="utf-8"))["Step 4: Confirm & Next Steps"]
+        step4 = _sections(SETUP_SKILL.read_text(encoding="utf-8"))["Step 4: Confirm & Next Steps"]
         summary = step4.split("**Privacy note:**")[0]
         self.assertIn("06-cover-letter-templates.md", summary)
 
@@ -127,10 +128,12 @@ class SetupPathAProjectsIngestion(unittest.TestCase):
 
     def setUp(self):
         self.text = COMMAND.read_text(encoding="utf-8")
+        self.skill_text = SETUP_SKILL.read_text(encoding="utf-8")
         self.sections = _sections(self.text)
+        self.skill_sections = _sections(self.skill_text)
 
     def test_step0_scan_includes_projects(self):
-        step0 = self.sections["Step 0: Welcome & Choose Path"]
+        step0 = self.skill_sections["Step 0: Welcome & Choose Path"]
         self.assertIn("projects/", step0)
 
     def test_step_a1_inventory_includes_projects(self):

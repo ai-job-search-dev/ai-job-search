@@ -26,7 +26,14 @@ except ImportError:  # `python -m unittest discover -s tests` imports test modul
 REPO = Path(__file__).resolve().parent.parent
 CI = REPO / ".github" / "workflows" / "ci.yml"
 EXAMPLE_CV = REPO / "cv" / "main_example.tex"
-PROFILE = REPO / ".claude" / "skills" / "job-application-assistant" / "01-candidate-profile.md"
+PROFILE = (
+    REPO
+    / ".agents"
+    / "skills"
+    / "job-application-assistant"
+    / "references"
+    / "01-candidate-profile.md"
+)
 
 # The literal sentinel strings (unescaped) that ci.yml's grep patterns match.
 CV_SENTINELS = ["\\name{[First]}{[Last]}", "\\email{[your.email@example.com]}"]
@@ -91,7 +98,7 @@ class TestProfileSentinelIsDataLocated(unittest.TestCase):
     def test_ci_checks_a_data_placeholder_not_the_header_comment(self):
         ci = CI.read_text(encoding="utf-8")
         self.assertIn(
-            "check .claude/skills/job-application-assistant/01-candidate-profile.md '\\[YOUR_EMAIL\\]'",
+            "check .agents/skills/job-application-assistant/references/01-candidate-profile.md '\\[YOUR_EMAIL\\]'",
             ci,
             "01's sentinel must sit in the Identity data /setup fills, not in "
             "a header comment the model may leave untouched",

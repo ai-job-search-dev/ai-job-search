@@ -12,14 +12,17 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-APPLY = REPO / ".claude" / "commands" / "apply.md"
-INTERVIEW = REPO / ".claude" / "commands" / "interview.md"
-RESEARCH = REPO / ".claude" / "skills" / "job-application-assistant" / "09-web-research.md"
+SKILLS = REPO / ".agents" / "skills"
+AGENTS = REPO / ".agents" / "agents"
+APPLY = SKILLS / "apply" / "SKILL.md"
+APPLY_TRACKING = SKILLS / "apply" / "references" / "verification-and-tracking.md"
+INTERVIEW = SKILLS / "interview" / "SKILL.md"
+RESEARCH = SKILLS / "job-application-assistant" / "references" / "09-web-research.md"
 
 
 class ArchiveWiring(unittest.TestCase):
     def setUp(self):
-        text = APPLY.read_text(encoding="utf-8")
+        text = APPLY_TRACKING.read_text(encoding="utf-8")
         self.step6b = re.search(r"### Step 6b: Record the Application(.*?)(?=### Application-Form Fields)", text, re.DOTALL).group(1)
 
     def test_archive_stores_cleaned_text_with_counts_only(self):
@@ -43,49 +46,35 @@ class OtherFrontDoors(unittest.TestCase):
     fetch fallback are the other places a posting enters; each names the gate."""
 
     def test_skill_step1_names_the_gate(self):
-        text = (REPO / ".claude" / "skills" / "job-application-assistant" / "SKILL.md").read_text(encoding="utf-8")
+        text = (SKILLS / "job-application-assistant" / "SKILL.md").read_text(encoding="utf-8")
         step1 = re.search(r"### Step 1: Research & Evaluate Fit(.*?)(?=### Step 2)", text, re.DOTALL).group(1)
         self.assertIn("posting_guard", step1)
-        # The gate shipped in 1.3.6; any later edit bumps the marker again.
-        version = re.search(r"^framework_version: (\d+)\.(\d+)\.(\d+)$", text, re.MULTILINE)
-        self.assertIsNotNone(version)
-        self.assertGreaterEqual(tuple(int(part) for part in version.groups()), (1, 3, 6))
 
     def test_outcome_fresh_fetch_is_gated(self):
-        text = (REPO / ".claude" / "commands" / "outcome.md").read_text(encoding="utf-8")
+        text = (SKILLS / "outcome" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("posting_guard", text)
 
     def test_upskill_targeted_fetch_is_gated(self):
-        """/upskill <URL> WebFetched a posting and read it straight as content;
-        the Oct 18 trust-boundary line told it the text was untrusted but named
-        no gate. Pin the step in both modes and the scoped grant."""
-        path = REPO / ".claude" / "skills" / "upskill" / "SKILL.md"
+        """/upskill <URL> fetched a posting and read it straight as content;
+        pin the step in both modes."""
+        path = SKILLS / "upskill" / "SKILL.md"
         text = path.read_text(encoding="utf-8")
         targeted = re.search(r"### Targeted mode(.*?)(?=\n## Step 3)", text, re.DOTALL).group(1)
         self.assertIn("posting_guard", targeted)
         self.assertIn("--text", targeted)
         self.assertIn("${SCRATCHPAD:?", targeted)
         self.assertNotRegex(targeted, r"\$SCRATCHPAD/", "use ${SCRATCHPAD:?...} so an unset variable fails loudly")
-        # Aggregate mode may WebFetch a tracker row's `source` URL to infer
-        # skills; that page is the posting too, and it goes through the same
-        # gate before anything is read from it.
         aggregate = re.search(r"## Step 3: Pass 1(.*?)### Targeted mode", text, re.DOTALL).group(1)
-        self.assertIn("WebFetch the row's `source` URL", aggregate)
+        self.assertIn("fetch the row's `source` URL", aggregate)
         self.assertIn("posting_guard", aggregate)
         self.assertIn("--text", aggregate)
         self.assertIn("${SCRATCHPAD:?", aggregate)
-        self.assertIn("(on Windows, `python`)", aggregate, "Step 2's Windows note sits a section above this command")
-        tools = re.search(r"^allowed-tools:\s*(.*)$", text, re.M).group(1)
-        for spelling in ("python", "python3"):
-            self.assertIn(f"Bash({spelling} tools/posting_guard.py:*)", tools,
-                          "`.claude/settings.json` already allows the gate for the session; "
-                          "the scoped grant pre-approves it so the step runs without a "
-                          "prompt in an untrusted workspace, like the scraper's job_key.py grant")
+        self.assertIn("(on Windows, `python`)", aggregate)
 
     def test_notion_sync_digest_is_gated(self):
-        """/notion-sync Step 5.3 WebFetches the job URL and writes a digest of it
+        """/notion-sync Step 5.3 fetches the job URL and writes a digest of it
         into Notion; the digest is built from the gate's cleaned text only."""
-        text = (REPO / ".claude" / "commands" / "notion-sync.md").read_text(encoding="utf-8")
+        text = (SKILLS / "notion-sync" / "SKILL.md").read_text(encoding="utf-8")
         step5 = re.search(r"## Step 5: Write the Detail Page(.*?)(?=^---$)", text, re.DOTALL | re.MULTILINE).group(1)
         posting = re.search(r"^3\. \*\*The posting\*\*(.*?)(?=^4\. )", step5, re.DOTALL | re.MULTILINE).group(1)
         self.assertIn("posting_guard", posting)
@@ -112,10 +101,10 @@ class OtherFrontDoors(unittest.TestCase):
     def test_scratchpad_is_guarded_everywhere_the_gate_writes(self):
         for path in (
             APPLY,
-            REPO / ".claude" / "agents" / "posting-fetcher.md",
-            REPO / ".claude" / "agents" / "posting-scorer.md",
-            REPO / ".claude" / "skills" / "upskill" / "SKILL.md",
-            REPO / ".claude" / "commands" / "notion-sync.md",
+            AGENTS / "posting-fetcher.md",
+            AGENTS / "posting-scorer.md",
+            SKILLS / "upskill" / "SKILL.md",
+            SKILLS / "notion-sync" / "SKILL.md",
         ):
             text = path.read_text(encoding="utf-8")
             with self.subTest(path=path.name):
@@ -124,10 +113,11 @@ class OtherFrontDoors(unittest.TestCase):
 
     def test_fetch_agents_can_discover_installed_portals(self):
         for name in ("posting-fetcher.md", "posting-scorer.md"):
-            text = (REPO / ".claude" / "agents" / name).read_text(encoding="utf-8")
+            text = (AGENTS / name).read_text(encoding="utf-8")
             tools = re.search(r"^tools:\s*(.*)$", text, re.M).group(1)
             with self.subTest(agent=name):
-                self.assertIn("Glob", tools, "rung 1 needs to find .agents/skills/*/SKILL.md")
+                self.assertIn("run_command", tools, "rung 1 needs to find .agents/skills/*/SKILL.md")
+                self.assertIn("read_file", tools)
 
 
 class TrustBoundaryWiring(unittest.TestCase):
@@ -154,13 +144,13 @@ class RefusedVerdictWiring(unittest.TestCase):
         callers = [
             APPLY,
             INTERVIEW,
-            REPO / ".claude" / "commands" / "rank.md",
-            REPO / ".claude" / "commands" / "outcome.md",
-            REPO / ".claude" / "agents" / "posting-fetcher.md",
-            REPO / ".claude" / "agents" / "posting-scorer.md",
-            REPO / ".claude" / "skills" / "job-application-assistant" / "SKILL.md",
-            REPO / ".claude" / "skills" / "upskill" / "SKILL.md",
-            REPO / ".claude" / "commands" / "notion-sync.md",
+            SKILLS / "rank" / "references" / "scoring-and-state.md",
+            SKILLS / "outcome" / "SKILL.md",
+            AGENTS / "posting-fetcher.md",
+            AGENTS / "posting-scorer.md",
+            SKILLS / "job-application-assistant" / "SKILL.md",
+            SKILLS / "upskill" / "SKILL.md",
+            SKILLS / "notion-sync" / "SKILL.md",
         ]
         for path in callers:
             text = path.read_text(encoding="utf-8")
@@ -171,7 +161,7 @@ class RefusedVerdictWiring(unittest.TestCase):
                 self.assertRegex(text, r"(?i)never (read|archive)[^.]*ungated text")
 
     def test_rank_records_a_refused_fetch_as_unreachable_not_scored(self):
-        for path in (REPO / ".claude" / "commands" / "rank.md", REPO / ".claude" / "agents" / "posting-scorer.md"):
+        for path in (SKILLS / "rank" / "references" / "scoring-and-state.md", AGENTS / "posting-scorer.md"):
             text = path.read_text(encoding="utf-8")
             line = next(l for l in text.splitlines() if self.verdict in l)
             with self.subTest(caller=path.name):

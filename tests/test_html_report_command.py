@@ -24,7 +24,7 @@ except ImportError:
     _HAVE_YAML = False
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "html-report.md"
+COMMAND_FILE = REPO_ROOT / ".agents" / "skills" / "html-report" / "SKILL.md"
 LINT_SCRIPT = REPO_ROOT / "tools" / "lint_skills.py"
 GITIGNORE = REPO_ROOT / ".gitignore"
 
@@ -36,13 +36,9 @@ class HtmlReportCommandFileTests(unittest.TestCase):
         self.assertTrue(COMMAND_FILE.exists(), f"{COMMAND_FILE} not found")
 
     def test_command_file_starts_with_correct_header(self):
-        """lint_skills.py rejects command files that don't start with '# /<name>'."""
         text = COMMAND_FILE.read_text(encoding="utf-8")
-        first_line = text.lstrip().splitlines()[0]
-        self.assertTrue(
-            first_line.startswith("# /html-report"),
-            f"Command file must start with '# /html-report', got: {first_line!r}",
-        )
+        self.assertTrue(text.startswith("---\n"), "Skill file must start with YAML frontmatter")
+        self.assertIn("\n# /html-report", text, "Skill file must contain '# /html-report' heading")
 
     def test_command_file_is_non_empty(self):
         text = COMMAND_FILE.read_text(encoding="utf-8").strip()
@@ -64,7 +60,14 @@ class HtmlReportTrackerFieldTests(unittest.TestCase):
     # clean list diff naming the missing column instead.
     CANONICAL_HEADER = re.search(
         r"^\s*(date,company,[a-z_,]+)$",
-        (REPO_ROOT / ".claude" / "commands" / "apply.md").read_text(encoding="utf-8"),
+        (
+            REPO_ROOT
+            / ".agents"
+            / "skills"
+            / "apply"
+            / "references"
+            / "verification-and-tracking.md"
+        ).read_text(encoding="utf-8"),
         re.M,
     ).group(1).split(",")
 
@@ -214,7 +217,7 @@ class HtmlReportScriptTests(unittest.TestCase):
         self.assertNotIn("@font-face", html)
 
     def test_out_must_be_an_html_file(self):
-        """settings.json pre-approves the script, so a non-HTML --out, or an out.html symlink to a
+        """`--out` must stay confined to `.html` files, so a non-HTML `--out`, or an out.html symlink to a
         non-HTML file, must be refused and left untouched."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -250,12 +253,10 @@ class HtmlReportScriptTests(unittest.TestCase):
             self.assertTrue((home / "report.html").is_file())
             self.assertFalse((home / "~").exists())
 
-    def test_settings_and_guards_allow_the_script(self):
+    def test_guards_allow_the_script(self):
         sys.path.insert(0, str(REPO_ROOT / "tools"))
         import security_guards
-        allow = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
         for entry in ("Bash(python tools/html_report.py:*)", "Bash(python3 tools/html_report.py:*)"):
-            self.assertIn(entry, allow, f"{entry} missing from .claude/settings.json")
             self.assertIn(entry, security_guards.ALLOWED_PERMISSIONS,
                           f"{entry} missing from security_guards.py's reviewed allowlist")
         result = subprocess.run([sys.executable, str(REPO_ROOT / "tools" / "security_guards.py")],

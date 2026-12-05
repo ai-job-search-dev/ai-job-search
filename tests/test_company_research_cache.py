@@ -15,9 +15,16 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-EVALUATION = REPO / ".claude" / "skills" / "job-application-assistant" / "04-job-evaluation.md"
-APPLY = REPO / ".claude" / "commands" / "apply.md"
-INTERVIEW = REPO / ".claude" / "commands" / "interview.md"
+EVALUATION = (
+    REPO
+    / ".agents"
+    / "skills"
+    / "job-application-assistant"
+    / "references"
+    / "04-job-evaluation.md"
+)
+APPLY = REPO / ".agents" / "skills" / "apply" / "references" / "reviewer-prompt.md"
+INTERVIEW = REPO / ".agents" / "skills" / "interview" / "SKILL.md"
 
 
 def _sections(text: str, marker: str) -> dict[str, str]:

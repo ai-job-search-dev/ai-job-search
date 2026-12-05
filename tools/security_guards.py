@@ -1,65 +1,29 @@
 #!/usr/bin/env python3
-"""Supply-chain guards for the template's riskiest surfaces.
+"""Supply-chain guards for the Antigravity template's riskiest surfaces.
 
 Run from anywhere: python tools/security_guards.py
 
-This repo ships pre-approved Claude Code permissions and CLI code that every
-fork user executes. These guards make the dangerous changes LOUD, not
-impossible: a PR that intentionally needs one of them must update the
-allowlists in this file in the same diff, so the change is explicit and
-reviewable rather than buried.
+This repo ships Antigravity skills, subagent briefs, and optional portal CLI
+installers. These guards make dangerous changes LOUD, not impossible: a PR that
+intentionally needs one of them must update the allowlists in this file in the
+same diff, so the change is explicit and reviewable rather than buried.
 
 Checks:
-1. .claude/settings.json — every permissions.allow entry must be in the exact
-   allowlist below. Catches permission widening (e.g. Bash(*), Bash(curl:*)),
-   which would auto-approve commands on every fork. The same file's `hooks`
-   key is held to an allowlist too: a hook runs automatically when its event
-   fires, with no prompt, so it is strictly more dangerous than a pre-approved
-   permission. No other top-level key, and no `permissions` key beyond allow,
-   ask and deny, may appear: `env`, `apiKeyHelper`, a `statusLine` command or
-   `permissions.defaultMode` would run code or switch prompts off behind the
-   lists this guard reads. A tracked .claude/settings.local.json, which Claude
-   Code applies on top of settings.json, is refused outright, and so is a
-   tracked .claude that is not a directory (symlink, file or submodule), and
-   a tracked path that can land inside .claude on a Windows or macOS
-   checkout under another spelling (.CLAUDE/, the 8.3 name CLAUDE~1/, a
-   ~<digit> name inside .claude, a trailing dot or space Windows drops, a
-   case variant of agents/, commands/, skills/, settings.json or a skill's
-   SKILL.md, or an agent or command whose .md extension is in another case).
-2. .gitignore — the personal-data ignore rules must all still be present,
-   and no un-allowlisted negation (!pattern) may re-include them. Catches
-   weakening that would make future users silently commit their tracker,
-   profile exports, or application archives. Lines are read as git reads
-   them (BOM skipped, split on newline only, one trailing CR dropped, only
-   unescaped trailing spaces trimmed), and every .gitignore in a
-   subdirectory, which outranks the root file, is checked for negations. A
-   symlinked .gitignore is refused without being read: git 2.32 and later
-   do not read it. A .gitignore must be UTF-8.
-3. .agents/**/package.json — no npm/bun lifecycle scripts (preinstall,
+1. .gitignore — the personal-data ignore rules must all still be present,
+   and no un-allowlisted negation (!pattern) may re-include them.
+2. .agents/**/package.json — no npm/bun lifecycle scripts (preinstall,
    install, postinstall, preprepare, prepare, postprepare, prepack), no
    trustedDependencies, no workspaces, and no bunfig.toml or .npmrc anywhere
-   in the repo outside node_modules. Catches code execution smuggled into
-   `bun install`, a registry swap, and a root bunfig.toml whose `preload`
-   would run before every portal CLI.
-4. Skill and command frontmatter — every `allowed-tools` entry in
-   .claude/skills/*/SKILL.md, .agents/skills/*/SKILL.md and
-   .claude/commands/**/*.md must be in ALLOWED_SKILL_TOOLS (a portal skill may
-   instead grant exactly its own CLI). Claude Code pre-approves these for the
-   turn that invokes the skill, with no prompt, regardless of workspace trust,
-   so the frontmatter is a second permission allowlist. Catches bare Bash and
-   glob grants. The same files may carry no frontmatter `hooks` and no
-   !`command` dynamic-context line: both run a command when the skill or
-   command loads, before any prompt. The settings.json `ask` and `deny` lists
-   are also required to keep every rule in REQUIRED_ASK_RULES /
-   REQUIRED_DENY_RULES.
-5. Agent definitions — every .claude/agents/*.md must declare `tools:` (a
-   missing key means every tool) and each entry must be in
-   ALLOWED_AGENT_TOOLS, which has no Edit, Write, NotebookEdit or Agent: the
-   shipped agents read untrusted postings. `tools:` is tool-name granularity
-   (a `Bash(pattern)` entry resolves to plain Bash), so a patterned entry is
-   rejected as misleading; settings.json's allow list is what scopes Bash. A
-   `permissionMode` must be one that still prompts (ALLOWED_AGENT_PERMISSION_MODES),
-   and `hooks` and `mcpServers` are refused.
+   in the repo outside node_modules.
+3. Tracked paths — no tracked node_modules, no tracked legacy .claude/ or
+   CLAUDE.md files, and .agents must not be a symlink, file, or submodule.
+4. Skill frontmatter — core skills under .agents/skills/<name>/SKILL.md must
+   not declare `allowed-tools`, `hooks`, or Claude-only frontmatter keys; portal
+   skills (*-search) may grant only their own CLI via `allowed-tools`. No
+   !`command` dynamic-context lines may appear.
+5. Agent definitions — every .agents/agents/*.md must declare `tools:` drawn
+   strictly from ALLOWED_AGENT_TOOLS (read-only: read_file, search_web,
+   run_command — no write_file, edit_file, or invoke_subagent).
 
 Stdlib only. Exit 0 on success, 1 with a failure list otherwise.
 """
@@ -74,15 +38,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 errors: list[str] = []
 
-# The exact permission entries the template ships. A PR that adds or changes
-# an entry must add it here too - that is the point: the diff shows both.
+# The exact CLI scripts documented across the Antigravity workflows. Kept as a
+# reviewed allowlist so tests and PR diffs catch newly introduced helper CLIs.
 ALLOWED_PERMISSIONS = {
-    "Skill(job-application-assistant)",
-    # No portal CLI ships here (they live in ai-job-search-dev/community-portals),
-    # and no blanket Bash(bun run:*), which pre-approved `bun run <any file>`.
-    # A fork's portal is pre-approved only inside its own skill (_own_cli_grant);
-    # for /scrape, /apply and /rank it adds `Bash(bun run .agents/skills/<name>/cli/src/cli.ts:*)`
-    # here and in .claude/settings.json, per /add-portal.
     "Bash(python salary_lookup.py:*)",
     "Bash(python3 salary_lookup.py:*)",
     "Bash(python tools/rank_state.py:*)",
@@ -99,7 +57,7 @@ ALLOWED_PERMISSIONS = {
     # and tools/verify_pdf.py already wraps it with that path confined.
     # The browser-header retry in 09-web-research.md. fetch_page.py is GET-only
     # with a fixed argv and refuses to write inside the repo, which is why the
-    # grant names the script and not `curl`.
+    # docs name the script and not `curl`.
     "Bash(python tools/robots_check.py:*)",
     "Bash(python3 tools/robots_check.py:*)",
     "Bash(python tools/fetch_page.py:*)",
@@ -114,86 +72,11 @@ ALLOWED_PERMISSIONS = {
     "Bash(python3 tools/html_report.py:*)",
 }
 
-# Rules that must stay in .claude/settings.json permissions.ask. An ask rule
-# forces a prompt even when an allow rule or a skill's allowed-tools grant
-# would otherwise pre-approve the call. These are the files whose content IS
-# the permission surface: a session that could edit them silently could widen
-# its own grants. Plus the one outbound git action. Extra ask rules are fine;
-# removing one of these fails.
-REQUIRED_ASK_RULES = [
-    "Edit(.claude/settings.json)",
-    "Edit(.claude/settings.local.json)",
-    "Edit(.claude/skills/*/SKILL.md)",
-    # A command's frontmatter may carry allowed-tools too (check 4 reads it).
-    # Every depth: Claude Code loads namespaced commands from subfolders, and
-    # auto mode wrote .claude/commands/<dir>/<name>.md with no prompt under a
-    # top-level-only *.md rule (GHSA-7hw2).
-    "Edit(.claude/commands/**)",
-    "Edit(.claude/agents/**)",
-    "Edit(.github/**)",
-    "Edit(tools/security_guards.py)",
-    # The files `allow` pre-approves to run, by path: editing one silently
-    # turns its allow rule into "run whatever is written here", which is the
-    # same widening. Every portal CLI lives under .agents/.
-    "Edit(tools/**)",
-    "Edit(.agents/**)",
-    "Edit(salary_lookup.py)",
-    # Files Bun loads by itself from the folder it runs in, with no path on the
-    # command line: a bunfig.toml `preload` runs before any portal CLI, and
-    # .npmrc reconfigures installs. Portal CLIs run from the repo root, so
-    # writing either is the same widening (GHSA-hf4m). check 3 refuses any copy.
-    "Edit(**/bunfig.toml)",
-    "Edit(**/.npmrc)",
-    # Also read by `bun run` from the repo root with no prompt: a root
-    # node_modules/<package> answers a bare import the portal's own
-    # cli/node_modules does not have (a portal copied in but not yet installed).
-    # It is gitignored, so CI never sees it; only a prompt can. A .env NODE_PATH
-    # does the same, but needs no ask rule: the Read(.env) and Read(.env.*) deny
-    # rules below also refuse writes to those files, in every mode.
-    "Edit(node_modules/**)",
-    "Bash(git push:*)",
-]
-
-# Rules that must stay in .claude/settings.json permissions.deny. A deny rule
-# blocks in every permission mode, bypassPermissions included, and overrides
-# any allow rule or skill grant. Two groups: shell that uploads data or opens a
-# remote shell (nothing in the workflow does either), and reads of credential
-# stores (Read denies also cover Bash cat/head/tail/sed on the path). Prefix
-# rules are tripwires, not walls: `curl -sS -d` is not caught by `curl -d`.
-# SECURITY.md says so. Extra deny rules are fine; removing one of these fails.
-REQUIRED_DENY_RULES = [
-    "Read(.env)",
-    "Read(.env.*)",
-    "Read(~/.ssh/**)",
-    "Read(~/.aws/**)",
-    "Read(~/.gnupg/**)",
-    "Bash(curl -d:*)",
-    "Bash(curl --data:*)",
-    "Bash(curl -F:*)",
-    "Bash(curl --form:*)",
-    "Bash(curl -T:*)",
-    "Bash(curl --upload-file:*)",
-    "Bash(curl -X POST:*)",
-    "Bash(curl -X PUT:*)",
-    "Bash(curl -XPOST:*)",
-    "Bash(curl --request POST:*)",
-    "Bash(wget --post-data:*)",
-    "Bash(wget --post-file:*)",
-    "Bash(wget --method=POST:*)",
-    "Bash(scp:*)",
-    "Bash(sftp:*)",
-    "Bash(ssh:*)",
-    "Bash(nc:*)",
-    "Bash(ncat:*)",
-    "Bash(netcat:*)",
-]
-
 # Personal-data ignore rules that must never disappear from .gitignore.
 REQUIRED_IGNORE_RULES = [
     "salary_data.json",
-    # Depth-independent: the job-scraper skill resolves `job_scraper/` relative
-    # to its own directory, so the state file lands under .claude/skills/... and
-    # a repo-rooted rule silently fails to match it.
+    # Depth-independent: a skill may resolve `job_scraper/` relative to its own
+    # directory if run locally.
     "**/job_scraper/seen_jobs.json",
     "**/job_scraper/seen_jobs.json.bak-*",
     "**/job_scraper/notion_sync.json",
@@ -202,7 +85,7 @@ REQUIRED_IGNORE_RULES = [
     "linkedin_Profile.pdf",
     "cv/main_*.*",
     "!cv/main_example.tex",
-    # ATS text extractions (/apply step 5d) carry the CV's full text.
+    # ATS text extractions (/apply Step 5d) carry the CV's full text.
     "cv/*.txt",
     "cover_letters/cover_*.*",
     # /apply also recognizes the uppercase Cover_* naming variant.
@@ -215,30 +98,18 @@ REQUIRED_IGNORE_RULES = [
     "documents/applications/**",
     "documents/postings/**",
     # Belt-and-braces, not the primary guard: nothing writes here.
-    # /interview's prep packs land under documents/applications/**, above.
     "documents/interview/**",
     "job_search_tracker.csv",
     "gmail_sync/",
     "reports/",
     "upskill/*.md",
-    # Depth-independent twin of the rule above. The upskill *skill* resolves
-    # `upskill/` relative to its own directory - the same observed behavior
-    # the **/job_scraper rules exist for - so reports can land at
-    # .claude/skills/upskill/upskill/*.md where the rooted rule cannot see
-    # them. `**/upskill/*.md` would also ignore the skill's own SKILL.md
-    # (the directory shares the name), so the report-file prefix is pinned.
+    # Depth-independent twin of the rule above.
     "**/upskill/report-*.md",
-    # Not personal data but the same failure mode: /add-portal can generate a
-    # skill for a portal that only returns usable content through a paid
-    # fetching service, and that skill reads an API token from the environment.
+    # Fetching service API tokens must never be committed.
     ".env",
     ".env.*",
-    # Company research cache (/apply Step 3, /interview Step 2). Referenced
-    # from commands, not a skill, so a plain rooted rule is correct here -
-    # unlike the **/-prefixed job_scraper/upskill rules above.
+    # Company research cache (/apply Step 3, /interview Step 2).
     "company_research/*.json",
-    # Machine-local Claude Code user configuration and ad-hoc permissions approvals.
-    ".claude/settings.local.json",
 ]
 
 # Negation (re-include) rules the template legitimately ships. .gitignore is
@@ -265,28 +136,15 @@ ALLOWED_IGNORE_NEGATIONS = {
 LOCAL_NEGATIONS_FILE = ROOT / ".github" / "security-guards-local.txt"
 UPSTREAM_REPO = "ai-job-search-dev/ai-job-search"
 
-# Hook commands the template legitimately ships, as "<Event>:<command>" strings.
-# Empty by design - the template ships no hooks at all.
-#
-# A hook is strictly more dangerous than a permissions.allow entry. A permission
-# pre-approves something Claude may choose to do; a hook runs unconditionally when
-# its event fires, with no prompt and no model decision in between. Cloning a repo
-# and opening it is enough. This is the vector the Shai-Hulud worm used in its
-# August 2026 wave, planting a SessionStart hook in .claude/settings.json that
-# executed on session start:
-# https://research.jfrog.com/post/shai-hulud-is-back-august/
-ALLOWED_HOOKS: set[str] = set()
-
-# The only keys .claude/settings.json may carry, at the top level and inside
-# `permissions`. Everything the guard does not read is a way around it: `env`
-# reaches every allowlisted `python tools/*.py` run (PYTHONPATH, none of them
-# runs with -I), `apiKeyHelper` and a `statusLine` command run a program with
-# no prompt, `enableAllProjectMcpServers` auto-approves servers, and
-# `permissions.defaultMode: bypassPermissions` or `additionalDirectories`
-# widen what the allow/ask/deny lists scope. A new key goes here in the same
-# PR, exactly as with ALLOWED_PERMISSIONS, so the widening is reviewable.
-ALLOWED_SETTINGS_KEYS = {"permissions", "hooks"}
-ALLOWED_PERMISSIONS_KEYS = {"allow", "ask", "deny"}
+# Antigravity core skills use only `name` and `description` in YAML
+# frontmatter; Claude-only keys must not be introduced in core skills.
+FORBIDDEN_SKILL_KEYS = {
+    "hooks": "The template ships no hooks (SECURITY.md).",
+    "whentouse": "Antigravity uses `description` triggers instead of `when_to_use`.",
+    "disablemodelinvocation": "`disable-model-invocation` is a Claude-only frontmatter key.",
+    "paths": "`paths` is a Claude-only frontmatter key.",
+    "tools": "`tools` is reserved for .agents/agents/*.md definitions, not skills.",
+}
 
 # Bun also runs the root package's preprepare and postprepare hooks on install,
 # even with no dependencies and no prepare script (verified on Bun 1.3.10/1.4.2).
@@ -306,39 +164,9 @@ FORBIDDEN_SCRIPTS = {
 FORBIDDEN_MANIFEST_KEYS = {"trustedDependencies", "workspaces"}
 INSTALL_CONFIG_FILES = ("bunfig.toml", ".npmrc")
 
-# The exact `allowed-tools` entries a skill or command frontmatter may carry.
-# Claude Code pre-approves these for the turn that invokes the skill, with no
-# prompt, and workspace trust never gates it - so the frontmatter is a second
-# permission allowlist and is held to the same bar as settings.json. Tool-level
-# entries only: path-scoped Read/Edit rules live in settings.json, and every
-# Bash the skills document is allowlisted per command there. A portal skill
-# under .agents/skills/<name>/ may additionally grant exactly its own CLI
-# (checked structurally below, so no portal name appears here).
-ALLOWED_SKILL_TOOLS = {
-    "Read",
-    "Glob",
-    "Grep",
-    "WebFetch",
-    "WebSearch",
-    "Edit",
-    "Write",
-    "AskUserQuestion",
-    "Agent",
-    "Bash(bun --version)",
-    "Bash(python tools/job_key.py:*)",
-    "Bash(python3 tools/job_key.py:*)",
-    "Bash(python tools/posting_guard.py:*)",
-    "Bash(python3 tools/posting_guard.py:*)",
-    "Bash(python tools/scrape_state.py:*)",
-    "Bash(python3 tools/scrape_state.py:*)",
-}
-
-# The tools a shipped .claude/agents/*.md may list. These agents read untrusted
-# posting text, so nothing that edits or writes files, and no Agent (a subagent
-# that could spawn a wider one). Bash is scoped by settings.json's allow list,
-# not here: `tools:` is tool-name granularity, verified empirically - a
-# `Bash(echo *)` entry gives the agent plain Bash.
-ALLOWED_AGENT_TOOLS = {"Read", "Glob", "Grep", "WebFetch", "WebSearch", "Bash"}
+# The tools a shipped .agents/agents/*.md may list. These agents read untrusted
+# posting text, so nothing that edits or writes files, and no invoke_subagent.
+ALLOWED_AGENT_TOOLS = {"read_file", "search_web", "run_command"}
 
 # An agent's permissionMode applies to everything it does, so only modes that
 # still prompt: acceptEdits, auto, dontAsk and bypassPermissions each remove
@@ -428,20 +256,20 @@ def _own_cli_grant(path: Path) -> set:
     except ValueError:
         return set()
     parts = rel.split("/")
-    if len(parts) == 4 and parts[:2] == [".agents", "skills"] and parts[3] == "SKILL.md":
+    if (
+        len(parts) == 4
+        and parts[:2] == [".agents", "skills"]
+        and parts[2].endswith("-search")
+        and parts[3] == "SKILL.md"
+    ):
         cli = f"bun run .agents/skills/{parts[2]}/cli/src/cli.ts"
         return {f"Bash({cli} *)", f"Bash({cli}:*)"}
     return set()
 
 
 def check_skill_tool_grants() -> None:
-    skills = sorted(ROOT.glob(".claude/skills/*/SKILL.md")) + sorted(
-        ROOT.glob(".agents/skills/*/SKILL.md")
-    )
-    # rglob, not glob: Claude Code loads namespaced commands from subfolders of
-    # .claude/commands/, so a grant in commands/ops/evil.md is live too.
-    commands = sorted((ROOT / ".claude" / "commands").rglob("*.md"))
-    for path in skills + commands:
+    skills = sorted(ROOT.glob(".agents/skills/*/SKILL.md"))
+    for path in skills:
         rel = path.relative_to(ROOT).as_posix()
         try:
             text = path.read_text(encoding="utf-8")
@@ -450,163 +278,43 @@ def check_skill_tool_grants() -> None:
             continue
         for match in DYNAMIC_CONTEXT.finditer(text):
             errors.append(
-                f"{rel}: dynamic-context line {match.group(0)!r}. Claude Code runs a !`command` "
-                "when the skill or command loads and splices its output into the prompt, with no "
-                "permission check, so this is a pre-approved shell command. Move it into a step "
-                "the model runs, where settings.json decides."
+                f"{rel}: dynamic-context line {match.group(0)!r}. A !`command` "
+                "must not appear in a skill file. Move it into a step the model runs."
             )
         data = _frontmatter(text)
-        if data is not None and "hooks" in {_key(k) for k in data}:
-            errors.append(
-                f"{rel}: frontmatter `hooks`. A skill or command hook runs its command with no "
-                "prompt whenever its event fires while the skill is active; the template ships no "
-                "hooks (SECURITY.md), and settings.json hooks are held to ALLOWED_HOOKS."
-            )
         if data is None:
-            if path in commands:
-                continue  # commands may omit frontmatter entirely
             errors.append(f"{rel}: missing or unterminated frontmatter (expected --- ... ---)")
             continue
-        # A portal skill may grant exactly its own CLI and nothing else - that is
-        # the promise SECURITY.md makes.
+        keyed = {_key(k): k for k in data}
+        for norm_key, why in FORBIDDEN_SKILL_KEYS.items():
+            if norm_key in keyed:
+                errors.append(f"{rel}: frontmatter `{keyed[norm_key]}`. {why}")
+        # Core Antigravity skills must not carry allowed-tools; a portal skill
+        # (*-search) may grant only its own CLI for cross-client compatibility.
         own_cli = _own_cli_grant(path)
-        permitted = own_cli if own_cli else ALLOWED_SKILL_TOOLS
-        for entry in _tool_entries(data.get("allowed-tools", "")):
-            if entry in permitted:
+        entries = _tool_entries(data.get("allowed-tools", ""))
+        if not own_cli:
+            if "allowedtools" in keyed or entries:
+                errors.append(
+                    f"{rel}: core skill must not declare `allowed-tools` ({entries or keyed.get('allowedtools')!r}); "
+                    "only *-search portal skills may grant their own CLI."
+                )
+            continue
+        for entry in entries:
+            if entry in own_cli:
                 continue
             if "*" in entry and not (
                 entry.endswith((" *)", ":*)")) and "*" not in entry[:-2]
             ):
                 errors.append(
                     f"{rel}: allowed-tools entry uses a wildcard inside the pattern: "
-                    f"{entry!r}. A glob here pre-approves whatever lands at that path, "
-                    "including code added later; name the exact command instead."
+                    f"{entry!r}. Name the exact command instead."
                 )
                 continue
             errors.append(
                 f"{rel}: allowed-tools entry not in the reviewed allowlist: {entry!r}. "
-                "Claude Code pre-approves allowed-tools for the turn that invokes the "
-                "skill, with no prompt and regardless of workspace trust, so this line is "
-                "a permission allowlist like settings.json. Bare Bash means any command. "
-                "If the grant is intentional, add it to ALLOWED_SKILL_TOOLS in "
-                "tools/security_guards.py in the same PR; a portal skill may grant only "
-                "its own .agents/skills/<name>/cli/src/cli.ts."
+                "A portal skill may grant only its own .agents/skills/<name>/cli/src/cli.ts."
             )
-
-
-def _hook_commands(event: str, entries: object):
-    """Yield "<Event>:<command>" for every command a hook event would run.
-
-    Fails closed: any shape this does not recognise yields a marker that cannot
-    be in the allowlist, so an unfamiliar hook layout is rejected rather than
-    silently skipped.
-    """
-    unrecognised = f"{event}:<unrecognised hook shape>"
-    if not isinstance(entries, list):
-        yield unrecognised
-        return
-    for entry in entries:
-        if not isinstance(entry, dict):
-            yield unrecognised
-            continue
-        inner = entry.get("hooks")
-        if not isinstance(inner, list):
-            yield unrecognised
-            continue
-        for hook in inner:
-            command = hook.get("command") if isinstance(hook, dict) else None
-            yield f"{event}:{command}" if isinstance(command, str) else unrecognised
-
-
-def check_permissions() -> None:
-    path = ROOT / ".claude" / "settings.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        errors.append(f".claude/settings.json: unreadable or invalid JSON: {exc}")
-        return
-    if not isinstance(data, dict):
-        errors.append(".claude/settings.json: top-level JSON value must be an object")
-        return
-
-    # Checked first: an unknown key is a setting the rest of this guard does
-    # not read, and some of them run commands or switch prompting off.
-    for key in sorted(set(data) - ALLOWED_SETTINGS_KEYS):
-        errors.append(
-            f".claude/settings.json: top-level setting not in the reviewed allowlist: {key!r}. "
-            "Only `permissions` and `hooks` are checked here; any other key (env, apiKeyHelper, "
-            "statusLine, enableAllProjectMcpServers, ...) can run a program or change what every "
-            "pre-approved tool sees, with no prompt, on every fork. If the key is intentional, "
-            "add it to ALLOWED_SETTINGS_KEYS in tools/security_guards.py in the same PR and "
-            "extend the guard to check its value."
-        )
-
-    # Checked before the permissions shape guards below, so a file that pairs a
-    # malformed permissions block with a hook cannot return early and skip this.
-    hooks = data.get("hooks", {})
-    if hooks:
-        if not isinstance(hooks, dict):
-            errors.append(".claude/settings.json: hooks must be an object")
-        else:
-            for event, entries in hooks.items():
-                for command in _hook_commands(str(event), entries):
-                    if command not in ALLOWED_HOOKS:
-                        errors.append(
-                            f".claude/settings.json: hook not in the reviewed allowlist: "
-                            f"{command!r}. A hook runs automatically when its event fires - it "
-                            "is never gated by the permissions prompt, so it executes on every "
-                            "fork without the user agreeing to anything. If this hook is "
-                            "intentional, add it to ALLOWED_HOOKS in tools/security_guards.py "
-                            "in the same PR so the addition is explicit and reviewable."
-                        )
-
-    permissions = data.get("permissions", {})
-    if not isinstance(permissions, dict):
-        errors.append(".claude/settings.json: permissions must be an object")
-        return
-    for key in sorted(set(permissions) - ALLOWED_PERMISSIONS_KEYS):
-        errors.append(
-            f".claude/settings.json: permissions setting not in the reviewed allowlist: {key!r}. "
-            "`defaultMode: bypassPermissions` turns every prompt off and `additionalDirectories` "
-            "widens what the rules scope, so the allow, ask and deny lists are only as strong as "
-            "the keys beside them. If the key is intentional, add it to ALLOWED_PERMISSIONS_KEYS "
-            "in tools/security_guards.py in the same PR and extend the guard to check its value."
-        )
-    allow = permissions.get("allow", [])
-    if not isinstance(allow, list) or not all(isinstance(entry, str) for entry in allow):
-        errors.append(".claude/settings.json: permissions.allow must be a list of strings")
-        return
-    for entry in allow:
-        if entry not in ALLOWED_PERMISSIONS:
-            errors.append(
-                f".claude/settings.json: permission not in the reviewed allowlist: {entry!r}. "
-                "Pre-approved permissions run without prompting on every fork. If this entry is "
-                "intentional, add it to ALLOWED_PERMISSIONS in tools/security_guards.py in the "
-                "same PR so the widening is explicit and reviewable."
-            )
-    for entry in ALLOWED_PERMISSIONS - set(allow):
-        # Not an error: settings may legitimately drop an entry. But an
-        # allowlist entry that no longer exists should be pruned.
-        print(f"note: allowlisted permission not present in settings.json: {entry!r}")
-
-    for key, required, effect in (
-        ("ask", REQUIRED_ASK_RULES, "an ask rule forces a prompt even over a skill grant"),
-        ("deny", REQUIRED_DENY_RULES, "a deny rule blocks in every mode, bypass included"),
-    ):
-        rules = permissions.get(key, [])
-        if not isinstance(rules, list) or not all(isinstance(entry, str) for entry in rules):
-            errors.append(f".claude/settings.json: permissions.{key} must be a list of strings")
-            continue
-        present = set(rules)
-        for rule in required:
-            if rule not in present:
-                errors.append(
-                    f".claude/settings.json: required {key} rule missing: {rule!r}. "
-                    f"Removing it silently re-opens what it closed ({effect}). If the "
-                    f"change is intentional, update REQUIRED_{key.upper()}_RULES in "
-                    "tools/security_guards.py in the same PR so the widening is explicit "
-                    "and reviewable."
-                )
 
 
 def _gitignore_lines(path: Path) -> list[str]:
@@ -1062,80 +770,53 @@ def check_install_config_files() -> None:
                 )
 
 
-_CLAUDE_ENTRIES = {"agents", "commands", "skills", "settings.json"}
-
-
 def _win_spelling(rel: str) -> str:
     return "/".join(part.rstrip(". ") for part in rel.split("/"))
 
 
-def _claude_alias(rel: str) -> bool:
-    """A tracked path that a case-insensitive, 8.3-name or Win32 checkout folds
-    into a .claude path the checks here read only under its exact spelling."""
-    parts = rel.split("/")
-    if parts[0] != ".claude":
-        return _win_spelling(parts[0]).casefold() == ".claude" or bool(re.search(r"~\d", parts[0]))
-    if re.search(r"~\d", rel) or _win_spelling(rel) != rel:
-        return True
-    if len(parts) > 1 and parts[1].casefold() in _CLAUDE_ENTRIES and parts[1] not in _CLAUDE_ENTRIES:
-        return True
-    if (
-        len(parts) > 2 and parts[1] in ("agents", "commands")
-        and parts[-1].casefold().endswith(".md") and not parts[-1].endswith(".md")
-    ):
-        return True
-    return (
-        len(parts) == 4 and parts[1] == "skills"
-        and parts[3].casefold() == "skill.md" and parts[3] != "SKILL.md"
-    )
-
-
 def check_tracked_paths() -> None:
-    """Fail on any tracked path with a ``node_modules`` component, a tracked
-    ``.claude/settings.local.json`` (machine-local, read on top of settings.json),
-    or a tracked ``.claude`` that is not a directory (symlink, file or submodule).
-
-    ``.gitignore``'s old ``node_modules/`` rule matched directories only, so a
-    symlink or plain file named ``node_modules`` (a contributor's local symlink
-    to an absolute path, #623) was committed, broke ``bun install`` in CI with a
-    dangling link, and checked out as a text file on Windows. The rule now has
-    no trailing slash; this check catches what the rule cannot, such as a copy
-    force-added or inherited from before the rule changed. Skipped quietly when
-    the tree is not a git checkout (the guard also runs from a bare copy).
+    """Fail on any tracked path with a ``node_modules`` component, any present
+    or committed ``.claude``/``CLAUDE.md`` path, or an ``.agents`` root that is
+    a symlink, file, or submodule rather than a real directory.
     """
+    for legacy in (".claude", "CLAUDE.md"):
+        if (ROOT / legacy).exists():
+            errors.append(
+                f"present legacy Claude path {legacy!a}: this Antigravity repository "
+                "must not contain .claude/ or CLAUDE.md files."
+            )
     try:
         proc = subprocess.run(
             ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=False
+        )
+        del_proc = subprocess.run(
+            ["git", "ls-files", "--deleted", "-z"], cwd=ROOT, capture_output=True, check=False
         )
     except OSError:
         return
     if proc.returncode != 0:
         return
+    deleted = (
+        set(del_proc.stdout.decode("utf-8", errors="replace").split("\x00"))
+        if del_proc.returncode == 0
+        else set()
+    )
     for rel in proc.stdout.decode("utf-8", errors="replace").split("\x00"):
+        if not rel:
+            continue
         folded = _win_spelling(rel).casefold()
-        if _claude_alias(rel):
+        first_part = _win_spelling(rel.split("/")[0]).casefold()
+        if (first_part == ".claude" or folded == "claude.md") and rel not in deleted:
             errors.append(
-                f"tracked {rel!a}: its letter case (extension included), a trailing dot or "
-                "space, or a `~<digit>` that can be an 8.3 short name can make it a .claude "
-                "path on a Windows or macOS checkout, where it can replace settings.json or add "
-                "settings.local.json, agents, commands or skills that the checks here, which "
-                "read the exact spellings, never see. Rename or `git rm --cached` it."
+                f"tracked legacy Claude path {rel!a}: this Antigravity repository "
+                "must not contain .claude/ or CLAUDE.md files."
             )
-        if folded == ".claude":
+        if folded == ".agents":
             errors.append(
-                f"tracked {rel!a} is a symlink, file or submodule, not a directory: Claude Code "
-                "loads settings.json, settings.local.json, agents and skills from wherever it "
-                "points on each machine (a link target, a submodule checkout), which need not "
-                "be what CI read. Commit .claude as a real directory."
+                f"tracked {rel!a} is a symlink, file or submodule, not a directory: "
+                "commit .agents as a real directory."
             )
-        if folded == ".claude/settings.local.json":
-            errors.append(
-                f"tracked {rel!a}: it is machine-local and ignored, and its env, "
-                "apiKeyHelper, statusLine, hooks and permissions apply on top of "
-                "settings.json without passing this guard's allowlists. Run `git rm --cached` "
-                "on it and move any shared setting into .claude/settings.json."
-            )
-        if rel and "node_modules" in rel.split("/"):
+        if "node_modules" in rel.split("/"):
             errors.append(
                 f"tracked path inside node_modules: {rel!a}. Installed dependencies "
                 "(or a symlink standing in for them) must never be committed: run "
@@ -1144,7 +825,10 @@ def check_tracked_paths() -> None:
 
 
 def check_agent_tool_grants() -> None:
-    for path in sorted((ROOT / ".claude" / "agents").rglob("*.md")):
+    agents_dir = ROOT / ".agents" / "agents"
+    if not agents_dir.is_dir():
+        return
+    for path in sorted(agents_dir.rglob("*.md")):
         rel = path.relative_to(ROOT).as_posix()
         try:
             data = _frontmatter(path.read_text(encoding="utf-8"))
@@ -1158,8 +842,7 @@ def check_agent_tool_grants() -> None:
         mode = keyed.get("permissionmode")
         if mode is not None and str(mode).strip().strip("'\"") not in ALLOWED_AGENT_PERMISSION_MODES:
             errors.append(
-                f"{rel}: permissionMode {mode!r}. An agent's mode applies to every call it makes, "
-                "and this one removes prompts the allowlists here assume; use one of "
+                f"{rel}: permissionMode {mode!r} removes prompts; use one of "
                 f"{sorted(ALLOWED_AGENT_PERMISSION_MODES)} or omit the key."
             )
         for key, why in (
@@ -1170,8 +853,7 @@ def check_agent_tool_grants() -> None:
                 errors.append(f"{rel}: frontmatter `{key}`: an agent-scoped entry {why}.")
         if "tools" not in data or not _tool_entries(data.get("tools")):
             errors.append(
-                f"{rel}: no `tools:` key - an agent without one gets every tool, including "
-                "Edit, Write and Bash. Shipped agents read untrusted posting text; declare "
+                f"{rel}: no `tools:` key - shipped agents read untrusted posting text; declare "
                 f"an explicit list drawn from {sorted(ALLOWED_AGENT_TOOLS)}."
             )
             continue
@@ -1180,10 +862,7 @@ def check_agent_tool_grants() -> None:
                 continue
             if "(" in entry:
                 errors.append(
-                    f"{rel}: tools entry {entry!r} looks scoped but is not - an agent's "
-                    "`tools:` list is tool-name granularity (a `Bash(pattern)` entry gives "
-                    "the agent plain Bash). List the bare tool and let settings.json's "
-                    "allow list scope it."
+                    f"{rel}: tools entry {entry!r} looks scoped but is not - list the bare tool name."
                 )
                 continue
             errors.append(
@@ -1196,7 +875,6 @@ def check_agent_tool_grants() -> None:
 
 def main() -> int:
     sys.stdout.reconfigure(errors="backslashreplace")
-    check_permissions()
     check_gitignore()
     check_subdirectory_gitignores()
     check_package_manifests()
@@ -1210,10 +888,9 @@ def main() -> int:
             print(f"  - {err}")
         return 1
     print(
-        "security_guards: OK (permissions allowlist, hooks allowlist, gitignore rules, "
-        "no symlinked .gitignore, package manifests, no bunfig.toml/.npmrc, no tracked node_modules, "
-        "settings.local.json, non-directory or aliased .claude, skill/command allowed-tools, "
-        "load-time commands, agent tools and modes)"
+        "security_guards: OK (gitignore rules, no symlinked .gitignore, package manifests, "
+        "no bunfig.toml/.npmrc, no tracked node_modules or .claude/CLAUDE.md, real .agents dir, "
+        "skill/agent tool grants, load-time commands)"
     )
     return 0
 

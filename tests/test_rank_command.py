@@ -21,25 +21,45 @@ except ImportError:
     _HAVE_YAML = False
 
 REPO = Path(__file__).resolve().parent.parent
-COMMAND = REPO / ".claude" / "commands" / "rank.md"
-SCRAPER_SKILL = REPO / ".claude" / "skills" / "job-scraper" / "SKILL.md"
+COMMAND = REPO / ".agents" / "skills" / "rank" / "SKILL.md"
+RANK_REF = REPO / ".agents" / "skills" / "rank" / "references" / "scoring-and-state.md"
+SCRAPER_SKILL = (
+    REPO / ".agents" / "skills" / "scrape" / "references" / "seen-jobs-schema.md"
+)
 EVALUATION = (
-    REPO / ".claude" / "skills" / "job-application-assistant" / "04-job-evaluation.md"
+    REPO
+    / ".agents"
+    / "skills"
+    / "job-application-assistant"
+    / "references"
+    / "04-job-evaluation.md"
 )
 
 
-def _sections(text: str) -> dict[str, str]:
-    """Split a command spec into {heading: body} by '##' headers.
+def _rank_text() -> str:
+    return COMMAND.read_text(encoding="utf-8") + "\n\n" + RANK_REF.read_text(encoding="utf-8")
 
-    Splitting this way lets a fork's extra sections (e.g. this fork's
-    '## Blocker logging') sit between the ones under test without shifting
-    which text a given assertion sees.
-    """
+
+def _sections(text: str) -> dict[str, str]:
+    """Split a skill spec into {heading: body} by '##' headers, merging
+    Step 2 and Step 4 continuations from references/scoring-and-state.md."""
+    if text == COMMAND.read_text(encoding="utf-8"):
+        text = _rank_text()
     parts = text.split("\n## ")
     result = {}
     for part in parts[1:]:
         heading, _, body = part.partition("\n")
-        result[heading.strip()] = body
+        key = heading.strip()
+        if key.startswith("Step 2 Subagent Instructions"):
+            result["Step 2: Batch-Fetch and Score"] = (
+                result.get("Step 2: Batch-Fetch and Score", "") + "\n" + body
+            )
+        elif key.startswith("Step 4: Update State (`tools/rank_state.py apply`)"):
+            result["Step 4: Update State"] = (
+                result.get("Step 4: Update State", "") + "\n" + body
+            )
+        else:
+            result[key] = body
     return result
 
 
@@ -48,7 +68,7 @@ class RankCommandSpec(unittest.TestCase):
         """Scoring agents read untrusted postings, so they run as the shipped
         least-privilege `posting-scorer` definition (no Edit/Write), gate every
         body with tools/posting_guard.py, and return the verdict as `guard`."""
-        text = COMMAND.read_text(encoding="utf-8")
+        text = _rank_text()
         sections = _sections(text)
         step2 = sections["Step 2: Batch-Fetch and Score"]
         self.assertIn("posting-scorer", step2, "Step 2 must dispatch the posting-scorer agent")
@@ -73,7 +93,7 @@ class RankCommandSpec(unittest.TestCase):
         dispatch = step2[: step2.index("Each agent returns a JSON array")]
         self.assertIn("`key`", dispatch, "the job list handed to the scorer must carry the key")
         self.assertIn("candidates", dispatch, "the key comes from Step 1's candidates output")
-        scorer = (REPO / ".claude" / "agents" / "posting-scorer.md").read_text(encoding="utf-8")
+        scorer = (REPO / ".agents" / "agents" / "posting-scorer.md").read_text(encoding="utf-8")
         self.assertRegex(scorer, r"`key`.*(echo|cop)", "the scorer must be told to return the key unchanged")
 
     def test_step1_empty_candidates_still_sweeps_and_reports(self):
@@ -100,7 +120,7 @@ class RankCommandSpec(unittest.TestCase):
         rank_state = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(rank_state)
 
-        text = COMMAND.read_text(encoding="utf-8")
+        text = _rank_text()
         union = re.search(r'"status":\s*("[a-z_]+"(?:\s*\|\s*"[a-z_]+")+)', text)
         self.assertIsNotNone(union, "Step 2's JSON contract must spell out the status union")
         self.assertEqual(set(re.findall(r'"([a-z_]+)"', union.group(1))), set(rank_state.AGENT_STATUSES))
@@ -108,12 +128,10 @@ class RankCommandSpec(unittest.TestCase):
         self.assertIn('"fetch_error"', text, "an unreachable result names its failure for the report")
 
     def test_command_file_exists_with_lint_compliant_header(self):
-        self.assertTrue(COMMAND.is_file(), "command spec missing")
-        first_line = COMMAND.read_text(encoding="utf-8").splitlines()[0]
-        self.assertTrue(
-            first_line.startswith("# /rank"),
-            f"header must start with '# /rank' (lint_skills.py enforces it), got: {first_line!r}",
-        )
+        self.assertTrue(COMMAND.is_file(), "skill spec missing")
+        text = _rank_text()
+        self.assertTrue(text.startswith("---\n"), "skill spec must start with YAML frontmatter")
+        self.assertIn("\n# /rank", text, "spec must include '# /rank' heading")
 
     def test_step4_persists_gaps_and_strengths(self):
         sections = _sections(COMMAND.read_text(encoding="utf-8"))
@@ -177,7 +195,7 @@ class RankCommandSpec(unittest.TestCase):
         verdict (/rank Step 4), so a ranked entry could overwrite "Aarhus,
         Denmark" with "PASS" and no reader could tell which meaning a stored
         value carried (review finding F27B, 2026-08-19)."""
-        text = COMMAND.read_text(encoding="utf-8")
+        text = _rank_text()
         self.assertIn('"location_verdict"', text, "Step 2's agent JSON must use location_verdict")
         self.assertIn(
             '"location_verdict": "PASS"/"FAIL"/"FLAG"',
@@ -245,7 +263,7 @@ class RankCommandSpec(unittest.TestCase):
         free text from jobdanmark's detail fallback). /outcome carries a
         defensive date-parse rule for mere display; the command that
         silently changes state needs one at least as much."""
-        text = COMMAND.read_text(encoding="utf-8")
+        text = _rank_text()
         self.assertIn(
             "Parse stored deadlines defensively",
             text,
@@ -694,12 +712,9 @@ class RankStateToolSpec(unittest.TestCase):
             "Step 4 must still state that job_search_tracker.csv is read-only for /rank",
         )
 
-    def test_settings_and_guards_allow_the_new_tool(self):
-        settings = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))
-        allow = settings["permissions"]["allow"]
+    def test_guards_allow_the_new_tool(self):
         guards = (REPO / "tools" / "security_guards.py").read_text(encoding="utf-8")
         for entry in ("Bash(python tools/rank_state.py:*)", "Bash(python3 tools/rank_state.py:*)"):
-            self.assertIn(entry, allow, f"{entry} missing from .claude/settings.json")
             self.assertIn(entry, guards, f"{entry} missing from security_guards.py's reviewed allowlist")
 
 

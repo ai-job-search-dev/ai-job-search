@@ -4,15 +4,9 @@ Step-by-step instructions for getting the AI Job Search framework running.
 
 ## 1. Prerequisites
 
-### Claude Code
+### Google Antigravity
 
-Install Claude Code (Anthropic's CLI for Claude):
-
-```bash
-npm install -g @anthropic-ai/claude-code
-```
-
-You'll need an Anthropic API key or a Claude Pro/Team subscription. See the [Claude Code docs](https://docs.anthropic.com/en/docs/claude-code) for details.
+Open this repository in [Google Antigravity](https://antigravity.google) with an active Gemini model. All workflows are natively discovered from `.agents/skills/` and workspace rules from [`AGENTS.md`](AGENTS.md). Keep terminal approval prompts enabled in Antigravity so every command execution is reviewed manually.
 
 ### Python
 
@@ -26,7 +20,7 @@ On Windows, `py --version` is often the most reliable check. If your system expo
 
 ### Bun (for job search tools)
 
-The job portal CLIs you copy in from [community-portals](https://github.com/ai-job-search-dev/community-portals) are written in TypeScript and run with Bun. Without any, `/scrape` uses WebSearch and Bun is not needed.
+The job portal CLIs you copy in from [community-portals](https://github.com/ai-job-search-dev/community-portals) are written in TypeScript and run with Bun. Without any, `/scrape` uses `search_web` and Bun is not needed.
 
 - macOS/Linux:
 
@@ -49,7 +43,7 @@ The generated `.tex` files compile with a minimal LaTeX distribution plus about 
 - **macOS and Linux:** [TinyTeX](#macos-and-linux-tinytex), below
 - **Windows:** [Basic MiKTeX](#windows-basic-miktex), below
 
-A full TeX Live, MacTeX or MiKTeX you already have works as is; skip to the smoke tests. When a compile hits a package the minimal install lacks (for example one a custom template adds), Claude installs it with `tlmgr` or `mpm` and re-compiles.
+A full TeX Live, MacTeX or MiKTeX you already have works as is; skip to the smoke tests. When a compile hits a package the minimal install lacks (for example one a custom template adds), Antigravity installs it with `tlmgr` or `mpm` (with your approval) and re-compiles.
 
 The CV compiles with `lualatex` (pdflatex often fails on modern MiKTeX installs with `fontawesome5` font-expansion errors). The cover letter compiles with `xelatex` because `cover.cls` requires `fontspec` for its custom Lato/Raleway fonts.
 
@@ -117,7 +111,7 @@ EOF
 
 Use the [Basic MiKTeX](https://miktex.org/download) installer (`basic-miktex-*.exe`). It ships a minimal package set and needs a couple of one-time settings before the stock templates compile.
 
-By default, MiKTeX installs missing packages on demand but pops up a GUI prompt for each one — which blocks non-interactive terminals (including Claude Code's Bash tool). Turn that into a silent auto-install instead:
+By default, MiKTeX installs missing packages on demand but pops up a GUI prompt for each one — which blocks non-interactive terminals (including Antigravity's `run_command`). Turn that into a silent auto-install instead:
 
 ```powershell
 initexmf --admin --set-config-value=[MPM]AutoInstall=1
@@ -172,9 +166,9 @@ If a command still uses `pdftotext -layout`, it must pass `-enc UTF-8` as well. 
 ## 2. Fork and clone
 
 ```bash
-gh repo fork ai-job-search-dev/ai-job-search --clone
-cd ai-job-search
-gh repo set-default <your-github-username>/ai-job-search
+gh repo fork Ranjith-paideia/ai-job-search-antigravity --clone
+cd ai-job-search-antigravity
+gh repo set-default <your-github-username>/ai-job-search-antigravity
 ```
 
 Or manually: fork on GitHub, then clone your fork.
@@ -214,22 +208,16 @@ If your job board has no portal yet, generate one with `/add-portal` — it scaf
 
 ## 4. Run the setup interview
 
-Start Claude Code in the repository:
-
-```bash
-claude
-```
-
-Then run the onboarding:
+Open the repository in Google Antigravity and run the onboarding:
 
 ```
 /setup
 ```
 
-Claude will offer three paths:
+Antigravity will offer three paths:
 
-- **Path A (documents folder):** Add your CV, LinkedIn export, diplomas, references, or past applications under `documents/`. Claude reads and cross-references them before proposing profile updates. This is best when you have several source files.
-- **Path B (single CV import):** Share one CV/resume by mentioning the file with `@` or pasting the text. Claude extracts it and asks follow-up questions for anything missing.
+- **Path A (documents folder):** Add your CV, LinkedIn export, diplomas, references, or past applications under `documents/`. Antigravity reads and cross-references them before proposing profile updates. This is best when you have several source files.
+- **Path B (single CV import):** Share one CV/resume by mentioning the file with `@` or pasting the text. Antigravity extracts it and asks follow-up questions for anything missing.
 - **Path C (interview mode):** Answer structured interview questions section by section.
 
 All three paths produce the same result: fully populated profile files.
@@ -238,14 +226,15 @@ All three paths produce the same result: fully populated profile files.
 
 | File | Content |
 |------|---------|
-| `CLAUDE.md` | Your full candidate profile |
-| `01-candidate-profile.md` | Structured education, experience, skills |
-| `02-behavioral-profile.md` | Behavioral assessment |
-| `04-job-evaluation.md` | Personalized skill match areas and career goals |
-| `05-cv-templates.md` | Profile statement templates for your background |
-| `07-interview-prep.md` | STAR examples from your experience |
+| `.agents/profile.md` | Your full candidate profile |
+| `.agents/skills/job-application-assistant/references/01-candidate-profile.md` | Structured education, experience, skills |
+| `.agents/skills/job-application-assistant/references/02-behavioral-profile.md` | Behavioral assessment |
+| `.agents/skills/job-application-assistant/references/04-job-evaluation.md` | Personalized skill match areas and career goals |
+| `.agents/skills/job-application-assistant/references/05-cv-templates.md` | Profile statement templates and CV contact block |
+| `.agents/skills/job-application-assistant/references/06-cover-letter-templates.md` | Cover letter contact line and signature |
+| `.agents/skills/job-application-assistant/references/07-interview-prep.md` | STAR examples from your experience |
 | `cv/main_example.tex` | Your LaTeX CV with actual details |
-| `search-queries.md` | Job search queries for `/scrape` |
+| `.agents/skills/scrape/references/search-queries.md` | Job search queries for `/scrape` |
 
 ### Re-running setup
 
@@ -286,7 +275,7 @@ Or paste the job description directly:
 /apply [paste job posting text here]
 ```
 
-Claude will:
+Antigravity will:
 1. Evaluate the fit against your profile
 2. Ask if you want to proceed
 3. Draft a tailored CV and cover letter
@@ -315,15 +304,15 @@ These commands apply to the stock templates (moderncv CV, `cover.cls` cover lett
 
 Upstream keeps improving the methodology files your fork has personalized, so plan for updates from day one:
 
-**Prefer releases over raw `master`.** Tagged [releases](../../releases) are weekly checkpoints of `master` that passed CI, each listing the PRs it contains on its release page ([CHANGELOG.md](CHANGELOG.md) covers releases up to 1.7.4). Updating to a tag pulls a stable, documented state instead of whatever `master` happens to be mid-review. Fetch tags with `git fetch upstream --tags` and merge a release (for example `git merge v1.0.0`) when you want stability; pull `master` directly only when you specifically want the latest unreleased changes. The steps below apply either way - substitute the release tag for `upstream/master` where you see it.
+**Prefer releases over raw `master`.** Tagged [upstream releases](https://github.com/ai-job-search-dev/ai-job-search/releases) (or [fork releases](https://github.com/Ranjith-paideia/ai-job-search-antigravity/releases)) are weekly checkpoints of `master` that passed CI, each listing the PRs it contains on its release page ([CHANGELOG.md](CHANGELOG.md) covers releases up to 1.7.4). Updating to a tag pulls a stable, documented state instead of whatever `master` happens to be mid-review. Fetch tags with `git fetch upstream --tags` and merge a release (for example `git merge v1.0.0`) when you want stability; pull `master` directly only when you specifically want the latest unreleased changes. The steps below apply either way - substitute the release tag for `upstream/master` where you see it.
 
-1. **Commit your personalization - but know where those commits land.** `/setup` edits CLAUDE.md and the profile skill files in place; those edits are *yours*, and committing them is what lets updates merge cleanly. But a GitHub **fork of this repo is public** - forks of public repositories cannot be made private - so anything you commit *and push to a fork* is visible to anyone. If you want your profile in a remote at all, don't push it to a fork: use a **private** repository with this repo as the `upstream` remote, so you keep receiving updates (commands below). Committing locally without pushing is also fine. The genuinely sensitive files (tracker, salary data, `documents/`, application archives) are gitignored and never enter git either way. An uncommitted working tree is the most common reason `git pull` refuses to merge at all (`Your local changes ... would be overwritten`).
+1. **Commit your personalization - but know where those commits land.** `/setup` edits `.agents/profile.md` and the profile reference files in place; those edits are *yours*, and committing them is what lets updates merge cleanly. But a GitHub **fork of this repo is public** - forks of public repositories cannot be made private - so anything you commit *and push to a fork* is visible to anyone. If you want your profile in a remote at all, don't push it to a fork: use a **private** repository with this repo as the `upstream` remote, so you keep receiving updates (commands below). Committing locally without pushing is also fine. The genuinely sensitive files (tracker, salary data, `documents/`, application archives) are gitignored and never enter git either way. An uncommitted working tree is the most common reason `git pull` refuses to merge at all (`Your local changes ... would be overwritten`).
 
    To create the private repository from a clone whose `origin` is still this repo:
    ```bash
    git remote rename origin upstream
-   gh repo create ai-job-search --private --source=. --remote=origin --push
-   gh repo set-default <your-github-username>/ai-job-search
+   gh repo create ai-job-search-antigravity --private --source=. --remote=origin --push
+   gh repo set-default <your-github-username>/ai-job-search-antigravity
    ```
    If you already forked, your clone has an `upstream` remote and `origin` is the public fork: replace the first line with `git remote remove origin`, and pick a different repository name, because the fork already uses `ai-job-search`.
 2. **Preview what changed before pulling:**
@@ -372,9 +361,5 @@ Make sure Bun is installed and you ran `python3 tools/install_portal_clis.py` af
 ### Fonts not found in cover letter
 The cover letter template expects fonts in `cover_letters/OpenFonts/fonts/`. Make sure this directory exists and contains the Lato and Raleway font files.
 
-### Stale `.claude/settings.local.json` from an older clone
-Shared Claude Code permissions now live in `.claude/settings.json`: an `allow` list scoped to the exact commands the workflow runs (the `tools/` scripts and `salary_lookup.py`; a portal CLI you copy in is pre-approved only inside its own skill, so `/scrape`, `/apply` and `/rank` prompt for it until you add its entry here by path, as `/add-portal` describes), an `ask` list that always prompts before the permission-defining files are edited or `git push` runs, and a `deny` list that blocks upload-shaped shell and reads of credential files in every mode. `SECURITY.md` has the full table. Earlier versions of this repo committed a broader `.claude/settings.local.json` that pre-approved `Bash(curl:*)`, `Bash(python:*)` and `Bash(bun:*)`. If you cloned before that change, git leaves the old file behind in your working copy, and its permissions still apply on top of `settings.json`. Delete it (or trim it to your own personal overrides):
-
-```bash
-rm .claude/settings.local.json
-```
+### Terminal approval prompts in Antigravity
+Always keep terminal approval prompts enabled in Google Antigravity so every command (`lualatex`, `xelatex`, `bun`, `python tools/*.py`) and any edit to protected paths (`.agents/agents/**`, `tools/**`, `.github/**`) is explicitly reviewed before running.

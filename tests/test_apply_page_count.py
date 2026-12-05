@@ -16,7 +16,15 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-APPLY = REPO / ".claude" / "commands" / "apply.md"
+APPLY = (
+    REPO
+    / ".agents"
+    / "skills"
+    / "apply"
+    / "references"
+    / "verification-and-tracking.md"
+)
+APPLY_SKILL = REPO / ".agents" / "skills" / "apply" / "SKILL.md"
 VERIFY_LAYOUT = REPO / "tools" / "verify_layout.py"
 
 
@@ -62,13 +70,14 @@ class ApplyRunsThePageCountCheck(unittest.TestCase):
         self.assertLess(first_pages, first_layout)
 
     def test_no_step_defers_the_check_to_a_step_that_does_not_run_it(self):
-        text = APPLY.read_text(encoding="utf-8")
-        self.assertNotIn(
-            "Step 5d already runs it",
-            text,
-            "Step 5d's only verify_pdf call is --dump-text; the page-count "
-            "invocation lives in 5b and the prose must point there",
-        )
+        for path in (APPLY, APPLY_SKILL):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "Step 5d already runs it",
+                text,
+                "Step 5d's only verify_pdf call is --dump-text; the page-count "
+                "invocation lives in 5b and the prose must point there",
+            )
 
     def test_layout_tools_deferral_is_backed_by_a_runnable_invocation(self):
         docstring = VERIFY_LAYOUT.read_text(encoding="utf-8")

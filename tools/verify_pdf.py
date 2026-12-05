@@ -26,11 +26,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# `.claude/settings.json` pre-approves this tool with any arguments, so where
-# `--dump-text` may write is part of that permission. The workflow only dumps a
-# CV's text layer beside it (`apply.md` Step 5d writes `cv/main_<company>_<role>.txt`);
-# a path anywhere else - a shell rc file, a script the allowlist runs - would be
-# an overwrite nobody was asked about.
+# Where `--dump-text` may write is strictly bounded. The workflow only dumps a
+# CV's text layer beside it (`apply/references/verification-and-tracking.md` writes
+# `cv/main_<company>_<role>.txt`); a path anywhere else - a shell rc file, a
+# script the workflow runs - would be an unexpected overwrite.
 DUMP_TEXT_DIRS = ("cv", "cover_letters")
 
 

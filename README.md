@@ -3,22 +3,21 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ai-job-search-dev/ai-job-search/actions/workflows/ci.yml"><img src="https://github.com/ai-job-search-dev/ai-job-search/actions/workflows/ci.yml/badge.svg" alt="CI" height="20"></a>
+  <a href="https://github.com/Ranjith-paideia/ai-job-search-antigravity/actions/workflows/ci.yml"><img src="https://github.com/Ranjith-paideia/ai-job-search-antigravity/actions/workflows/ci.yml/badge.svg" alt="CI" height="20"></a>
   &nbsp;
-  <a href="https://claude.com/claude-code"><img src="https://img.shields.io/badge/built_on-Claude_Code-2A9D8F?style=flat" alt="Built on Claude Code" height="20"></a>
+  <a href="https://antigravity.google"><img src="https://img.shields.io/badge/adapted_for-Google_Antigravity-2A9D8F?style=flat" alt="Adapted for Google Antigravity" height="20"></a>
   &nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2A9D8F?style=flat" alt="MIT license" height="20"></a>
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/43622?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-43622" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/43622/daily" alt="MadsLorentzen%2Fai-job-search | Trendshift" width="250" height="55"/></a>
+  An AI-powered job application framework adapted for <b>Google Antigravity + Gemini</b>.<br>
+  Clone it into a private repo, fill in your profile, and let Antigravity evaluate job postings,<br>
+  tailor your CV, write cover letters, and prepare you for interviews.
 </p>
 
-<p align="center">
-  An AI-powered job application framework built on <a href="https://claude.com/claude-code">Claude Code</a>.<br>
-  Fork it, fill in your profile, and let Claude evaluate job postings, tailor your CV,<br>
-  write cover letters, and prepare you for interviews.
-</p>
+> [!NOTE]
+> **Google Antigravity Fork:** Adapted from [ai-job-search-dev/ai-job-search](https://github.com/ai-job-search-dev/ai-job-search) ([MIT License](LICENSE)). This repository is a standalone, 100% **Google Antigravity + Gemini** project using native `.agents/skills/`, `.agents/agents/`, `.agents/profile.md`, and [`AGENTS.md`](AGENTS.md).
 
 <p align="center">
   <a href="#quick-start"><b>Quick start</b></a>
@@ -33,7 +32,7 @@
 </p>
 
 > [!NOTE]
-> This is an independent open-source project and is not affiliated with, endorsed by, sponsored by, or maintained by Anthropic. Anthropic and Claude Code are referenced only to describe the toolchain this workflow uses.
+> This is an independent open-source project and is not affiliated with, endorsed by, sponsored by, or maintained by Google. Google Antigravity and Gemini are referenced only to describe the toolchain this workflow uses.
 >
 > This project has **no affiliated cryptocurrency, token, or paid sponsorship program**. Anything claiming otherwise is unauthorized and should be treated as a scam. The only ways to support the project are the Ko-fi link below and contributing on GitHub.
 
@@ -62,7 +61,7 @@ Sixty-nine tailored applications, twenty first interviews, and one signed contra
 
 ## What this is
 
-A structured workflow that turns Claude Code into a full-stack job application assistant. Six commands carry you from an empty profile to a tracked result:
+A structured workflow that turns Google Antigravity into a full-stack job application assistant. Six commands carry you from an empty profile to a tracked result:
 
 <p align="center">
   <img src="assets/readme/route.svg" alt="The workflow in order: /setup builds your profile, /scrape finds new postings, /rank shortlists the fits, /apply tailors a CV and cover letter, /interview preps every round, /outcome tracks each result." width="100%">
@@ -80,11 +79,14 @@ The framework encodes career guidance best practices, including structured evalu
 
 | | |
 |---|---|
-| **[Claude Code](https://claude.com/claude-code)** | The CLI. No free tier: a Claude Pro/Max/Team subscription or Anthropic API credits (pay-per-token, usually cheaper for occasional use). |
+| **Google Antigravity** | Pre-configured natively via `.agents/skills/`, `.agents/agents/`, `.agents/profile.md`, and [`AGENTS.md`](AGENTS.md) for Gemini. |
 | **Python 3.10+** | For the tools in `tools/`. |
 | **[Bun](https://bun.sh)** | Runs the job portal CLI tools you copy in from community-portals. |
 | **LaTeX** | A minimal install with `lualatex` and `xelatex`: [TinyTeX](https://yihui.org/tinytex/) on macOS/Linux or [Basic MiKTeX](https://miktex.org/) on Windows, plus the packages in [SETUP.md](SETUP.md#latex-for-compiling-cvs-and-cover-letters). A full TeX Live, MacTeX or MiKTeX also works. |
 | **pypdf** *(optional)* | `pip install pypdf` for `/apply`'s ATS parseability check. |
+
+> [!CAUTION]
+> **Keep terminal approval prompts enabled in Google Antigravity.** Always review and approve terminal commands, file writes outside the workspace, and edits to protected paths manually before running them.
 
 <details>
 <summary>Fine print: other agents, LaTeX engines, PDF text extraction</summary>
@@ -97,33 +99,34 @@ The framework encodes career guidance best practices, including structured evalu
 
 ### 1. Fork and clone
 
-**For your own job search**, start from a private copy:
+**For your own job search**, clone into a **private** repository before running `/setup` so you never publish personal CV, contact, employment history, or salary details:
 
 ```bash
-gh repo clone ai-job-search-dev/ai-job-search
-cd ai-job-search
+gh repo clone Ranjith-paideia/ai-job-search-antigravity
+cd ai-job-search-antigravity
 git remote rename origin upstream
-gh repo create ai-job-search --private --source=. --remote=origin --push
-gh repo set-default <your-github-username>/ai-job-search
+gh repo create ai-job-search-antigravity --private --source=. --remote=origin --push
+gh repo set-default <your-github-username>/ai-job-search-antigravity
 ```
 
 **To contribute changes back**, fork instead:
 
 ```bash
-gh repo fork ai-job-search-dev/ai-job-search --clone
-cd ai-job-search
+gh repo fork Ranjith-paideia/ai-job-search-antigravity --clone
+cd ai-job-search-antigravity
 ```
 
 > [!IMPORTANT]
 > **A fork of this repo is always public** — GitHub does not allow private forks of
 > public repositories — and `/setup` (step 3 below) writes your personal data (name,
 > contact details, employment history, salary expectations) into **tracked** files.
-> Fork only to contribute. Updates work the same way from a private copy; see
+> Clone into a **private** repository before running `/setup`; fork only to contribute.
+> Updates work the same way from a private copy; see
 > [SETUP.md section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork).
 
 ### 2. Add job portals for your market (optional)
 
-AI Job Search ships no job-board CLIs; without one, `/scrape` searches with WebSearch. Pick your boards in [community-portals](https://github.com/ai-job-search-dev/community-portals) (`portals/<country>/`, or `portals/global/` for LinkedIn and multi-market boards), and ask your agent, swapping in your board's folder:
+AI Job Search ships no job-board CLIs; without one, `/scrape` searches with `search_web`. Pick your boards in [community-portals](https://github.com/ai-job-search-dev/community-portals) (`portals/<country>/`, or `portals/global/` for LinkedIn and multi-market boards), and ask your agent, swapping in your board's folder:
 
 > Copy https://github.com/ai-job-search-dev/community-portals/tree/main/portals/dk/jobindex-search into `.agents/skills/` and show me its code and what it does. Once I confirm, run `python3 tools/install_portal_clis.py` (Windows: `python tools\install_portal_clis.py`).
 
@@ -140,9 +143,9 @@ For zero-dependency portals such as `linkedin-search` and `freehire-search` the 
 
 ### 3. Set up your profile
 
-```bash
-claude
-# Then inside Claude Code:
+Open the cloned folder in **Google Antigravity** and run:
+
+```text
 /setup
 ```
 
@@ -223,7 +226,7 @@ The `/apply` command runs a **drafter-reviewer workflow** with mandatory PDF com
 3. **Draft** a tailored CV and cover letter in LaTeX
 4. **Spawn a reviewer agent** that researches the company and critiques the drafts
 5. **Revise** based on the reviewer's feedback
-6. **Compile and inspect** both PDFs: lualatex for the CV, xelatex for the cover letter. Claude reads the rendered pages and iterates on the LaTeX until the CV is exactly 2 pages with no orphaned entry titles, and the cover letter is exactly 1 page with the signature visible and fonts consistent.
+6. **Compile and inspect** both PDFs: `lualatex` for the CV, `xelatex` for the cover letter. Antigravity reads the rendered pages and iterates on the LaTeX until the CV is exactly 2 pages with no orphaned entry titles, and the cover letter is exactly 1 page with the signature visible and fonts consistent.
 7. **ATS-check the CV**: extract the PDF's text layer (`pdftotext`, optional dependency) and verify it the way an ATS parser sees it — contact details present as literal text, no garbled glyphs, sane reading order — then score the posting's keyword coverage against the extraction. Keywords the profile genuinely supports get added; genuine gaps stay visible, never stuffed.
 8. **Present** the final output with a verification checklist
 
@@ -235,7 +238,7 @@ All claims in the CV and cover letter are verified against your actual profile. 
 - **PDF verification loop.** Most LaTeX-resume templates produce "looks fine in the .tex" output that breaks in the PDF: job titles orphan to the next page, cover letters spill onto page 2, bullet fonts silently fall back to the body font. The `/apply` command compiles and visually inspects every PDF and applies targeted fixes (`\needspace`, `\enlargethispage`, font-matching wrappers for list items) until the layout is clean. This runs automatically on every application.
 - **ATS verification on the PDF text layer.** An ATS reads the PDF's embedded text, not the rendered page — and LaTeX can silently produce PDFs whose text extracts as garbage (icon glyphs where the email should be, interleaved lines from multi-column layouts). `/apply` extracts the compiled CV's text layer with `pdftotext` and verifies contact details, reading order, and the posting's keyword coverage against what a parser actually sees. Honesty rule enforced: a keyword the profile doesn't support is acknowledged as a gap, never stuffed in.
 - **Relevance-weighted CV cutting.** When a CV overflows 2 pages, the workflow does not cut mechanically from the "oldest" section. It scores each candidate line by (a) relevance to the target posting, (b) uniqueness in the document, and (c) whether the cover letter depends on it, and cuts the lowest-total-score line first. An older-role bullet that hits posting keywords survives ahead of a recent-role bullet that does not.
-- **Drafter-reviewer separation.** The drafter writes; a second Claude agent, spawned with a fresh context, researches the company and critiques the drafts. The drafter then revises. This catches missed keywords, weak framing, and generic language that a single pass often leaves in.
+- **Drafter-reviewer separation.** The drafter writes; a second read-only Gemini subagent, spawned with a fresh context, researches the company and critiques the drafts. The drafter then revises. This catches missed keywords, weak framing, and generic language that a single pass often leaves in.
 - **Token-efficient reviewer dispatch.** The reviewer agent receives drafts inline rather than re-reading them, and the verification checklist runs once at the end of the workflow rather than being duplicated by both agents. Note: the new compile-and-inspect step in Step 5 spends some of those savings on PDF rendering and layout iteration — the workflow trades some end-to-end token cost for a real reduction in broken PDFs reaching the user.
 
 </details>
@@ -248,13 +251,13 @@ If you prefer editing files directly instead of using `/setup`:
 
 | File | What to change |
 |------|---------------|
-| `CLAUDE.md` | Your full profile (name, education, experience, skills, goals) |
-| `01-candidate-profile.md` | Structured version of your CV data |
+| `.agents/profile.md` | Your full profile (name, education, experience, skills, goals) |
+| `01-candidate-profile.md` | Structured version of your CV data (`.agents/skills/job-application-assistant/references/`) |
 | `02-behavioral-profile.md` | Your behavioral assessment or self-assessment |
 | `04-job-evaluation.md` | Skill match areas, career goals, motivation filters |
 | `05-cv-templates.md` | Profile statement templates for different role types |
 | `07-interview-prep.md` | Your STAR examples from actual experience |
-| `search-queries.md` | Job search queries for your skills and location |
+| `search-queries.md` | Job search queries (`.agents/skills/scrape/references/`) |
 
 ### Updating your search queries
 
@@ -313,7 +316,7 @@ Language is the one deal-breaker type with dedicated, structured handling: `/set
 
 **Copying a portal skill in** is the intended way to get a job board: find it in [community-portals](https://github.com/ai-job-search-dev/community-portals) (or in a fork from the [community index](https://github.com/ai-job-search-dev/ai-job-search/discussions/78)) and copy the one folder into your own `.agents/skills/`. Before you run it:
 
-- **Read the code.** All of it - these CLIs run on your machine against your career data, and its skill's own `allowed-tools` lets it run without asking while that skill runs; once you add its grant (see `/add-portal`'s pre-approval step), `/scrape`, `/apply` and `/rank` run it without asking too. Check that the only network calls go to the job board it claims to search, that `package.json` has no `dependencies` and no lifecycle scripts (`postinstall` etc.), and that nothing reads or writes outside its own folder.
+- **Read the code.** All of it - these CLIs run on your machine against your career data, and Google Antigravity will prompt for your terminal approval before running CLI commands in `/scrape`, `/apply`, and `/rank`. Check that the only network calls go to the job board it claims to search, that `package.json` has no `dependencies` and no lifecycle scripts (`postinstall` etc.), and that nothing reads or writes outside its own folder.
 - **Run its tests offline** (`bun test` in the skill's `cli/` directory) - a well-built skill's tests pass with no network access.
 - Check the `enabled:` flag and the skill's own ToS notes.
 
@@ -341,7 +344,7 @@ To wipe your profile data and start fresh:
 
 ### Staying up to date
 
-Upstream moves fast. Rather than pulling raw `master` and hoping, update your fork to a tagged [release](../../releases) - a weekly checkpoint that passed CI, with its changes listed on the release page. `python3 tools/check_upstream_updates.py` previews exactly which of your personalized files an update touches before you merge, and `python3 tools/upstream_triage.py` sorts the commits you're behind into "worth reviewing" vs "probably skip" (a weekly workflow can post this to a rolling issue). Full walkthrough in [SETUP.md, section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork).
+Upstream moves fast. Rather than pulling raw `master` and hoping, update your fork to a tagged [release](https://github.com/Ranjith-paideia/ai-job-search-antigravity/releases) (or [upstream releases](https://github.com/ai-job-search-dev/ai-job-search/releases)) - a weekly checkpoint that passed CI, with its changes listed on the release page. `python3 tools/check_upstream_updates.py` previews exactly which of your personalized files an update touches before you merge, and `python3 tools/upstream_triage.py` sorts the commits you're behind into "worth reviewing" vs "probably skip" (a weekly workflow can post this to a rolling issue). Full walkthrough in [SETUP.md, section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork).
 
 ## Tips for better results
 
@@ -368,36 +371,20 @@ To get the most from this, invest time during `/setup` in describing not just yo
 <summary>Show the repository layout</summary>
 
 ```
-ai-job-search/
-├── CLAUDE.md                          # Main candidate profile + workflow rules
-├── .claude/
-│   ├── commands/
-│   │   ├── apply.md                   # /apply workflow (drafter-reviewer)
-│   │   ├── setup.md                   # /setup onboarding (documents folder, CV import, or interview)
-│   │   ├── expand.md                  # /expand competency enrichment from documents and online presence
-│   │   ├── add-template.md            # /add-template register custom templates (LaTeX, Typst, ...)
-│   │   ├── add-portal.md              # /add-portal generate a job-portal search skill for your market
-│   │   ├── rank.md                    # /rank triage scraped jobs into a ranked shortlist
-│   │   ├── outcome.md                 # /outcome record application results, archive materials
-│   │   ├── gmail-sync.md              # /gmail-sync auto-detect application status from Gmail
-│   │   ├── interview.md               # /interview stage-specific prep pack + mock interview
-│   │   ├── html-report.md             # /html-report generate application tracker dashboard
-│   │   ├── notion-sync.md             # /notion-sync one-way pipeline view in a Notion database
-│   │   └── reset.md                   # /reset wipe profile data or documents folder
-│   ├── skills/
-│   │   ├── job-application-assistant/  # Core application skill
-│   │   │   ├── SKILL.md               # Skill definition
-│   │   │   ├── 01-candidate-profile.md # Your education, experience, skills
-│   │   │   ├── 02-behavioral-profile.md# PI/DISC/personality assessment
-│   │   │   ├── 03-writing-style.md    # Tone, structure, do's and don'ts
-│   │   │   ├── 04-job-evaluation.md   # Scoring framework for job fit
-│   │   │   ├── 05-cv-templates.md     # LaTeX CV structure + tailoring rules
-│   │   │   ├── 06-cover-letter-templates.md # LaTeX cover letter templates
-│   │   │   └── 07-interview-prep.md   # STAR examples + interview framework
-│   │   ├── job-scraper/               # Job search orchestration
-│   │   └── upskill/                   # /upskill skill gap analysis and learning plan
-│   └── settings.json                  # Claude Code permissions (shared, scoped)
-├── .agents/skills/                    # Job portal CLIs you copy in from community-portals (none shipped)
+ai-job-search-antigravity/
+├── AGENTS.md                          # Workspace rules, Antigravity security overrides, & checklist
+├── .agents/
+│   ├── profile.md                     # Main candidate profile template
+│   ├── agents/                        # Read-only subagent briefs (posting-fetcher, posting-scorer, application-reviewer)
+│   └── skills/                        # Native Antigravity skills + optional community portal CLIs (*-search/)
+│       ├── setup/                     # /setup onboarding (+ references/)
+│       ├── scrape/                    # /scrape job search (+ references/)
+│       ├── rank/                      # /rank batch scoring (+ references/)
+│       ├── apply/                     # /apply drafter-reviewer workflow (+ references/)
+│       ├── interview/                 # /interview stage prep + mock roleplay
+│       ├── upskill/                   # /upskill skill-gap heatmap + study plan
+│       ├── outcome/, gmail-sync/, notion-sync/, html-report/, expand/, add-portal/, add-template/, reset/
+│       └── job-application-assistant/ # Core evaluation, CV, cover letter, & web research references/
 ├── assets/                            # README artwork (Pip the mascot, animated SVG diagrams)
 ├── cv/
 │   └── main_example.tex               # moderncv LaTeX template
@@ -425,13 +412,13 @@ ai-job-search/
 │   ├── fetch_page.py                  # GET-only browser-header retry for 403s (robots.txt enforced)
 │   ├── install_portal_clis.py         # Install every discovered portal CLI (bun install)
 │   ├── job_key.py                     # Canonical job key (company + title slug) shared by /scrape and /rank
-│   ├── lint_skills.py                 # CI lint for skills, commands, settings.json
+│   ├── lint_skills.py                 # CI lint for .agents/skills/ and .agents/agents/
 │   ├── page_decode.py                 # Decode a saved page by its declared charset (EUC-KR, Shift_JIS, ...)
 │   ├── posting_guard.py               # Integrity gate: strip hidden text, flag injection-shaped lines
 │   ├── rank_state.py                  # /rank state: candidates, deadline sweep, apply scores to seen_jobs.json
 │   ├── robots_check.py                # Gate the browser-header retry against robots.txt
 │   ├── scrape_state.py                # /scrape state: candidates, store, history over seen_jobs.json
-│   ├── security_guards.py             # CI guards: permission allow/ask/deny, skill grants, gitignore, manifests
+│   ├── security_guards.py             # CI guards: gitignore, manifests, tracked paths, skill/agent guards
 │   ├── upstream_triage.py             # Sort upstream commits into worth-reviewing vs probably-skip
 │   ├── verify_layout.py               # Measure a compiled PDF's page layout (holes, orphans, footer collisions)
 │   ├── verify_pdf.py                  # Verify a compiled PDF's page count and extractable text
@@ -452,7 +439,7 @@ Thinking about a PR? Read [CONTRIBUTING.md](CONTRIBUTING.md) first - it explains
 ## Acknowledgements
 
 - [Mikkel Krogholm](https://github.com/mikkelkrogsholm) ([skills repo](https://github.com/mikkelkrogsholm/skills)) for the job search CLI skills
-- Built with [Claude Code](https://claude.com/claude-code) by [Anthropic](https://anthropic.com)
+- Originally built by [Mads Lorentzen](https://github.com/ai-job-search-dev/ai-job-search) ([MIT License](LICENSE)); adapted for [Google Antigravity](https://antigravity.google) + Gemini
 
 ## License
 

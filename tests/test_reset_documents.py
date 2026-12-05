@@ -13,11 +13,14 @@ try:
 except ImportError:  # unittest discover -s tests imports modules top-level
     from _bash import find_bash
 
-COMMAND = Path(__file__).resolve().parent.parent / ".claude/commands/reset.md"
+COMMAND = (
+    Path(__file__).resolve().parent.parent
+    / ".agents/skills/reset/references/reset-templates.md"
+)
 FOLDERS = ("cv", "linkedin", "diplomas", "references", "projects", "postings", "applications")
 BASH = find_bash()
-# The block is POSIX shell by design: Claude Code's Bash tool runs the user's
-# shell, which is zsh on macOS, and the bash-only `shopt` it used to carry
+# The block is POSIX shell by design: on macOS, shell commands run in the user's
+# shell, which is zsh by default, and the bash-only `shopt` it used to carry
 # exited 127 there before deleting anything. Replay it under every shell on
 # this machine, not only bash.
 SHELLS = [path for path in (BASH, shutil.which("zsh"), shutil.which("sh"), shutil.which("dash")) if path]
@@ -48,7 +51,7 @@ SYMLINKS = bool(BASH) and symlinks_available()
 @unittest.skipUnless(BASH, "requires Bash to replay the documented /reset command")
 class ResetDocuments(unittest.TestCase):
     def reset_script(self):
-        section = COMMAND.read_text(encoding="utf-8").split("### Documents reset", 1)[1]
+        section = COMMAND.read_text(encoding="utf-8").split("## Documents Cleanup (POSIX shell)", 1)[1]
         return re.search(r"```bash\n(.*?)```", section, re.S).group(1)
 
     def run_reset(self, populated):

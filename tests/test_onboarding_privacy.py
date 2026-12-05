@@ -16,7 +16,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 README = REPO / "README.md"
 SETUP_GUIDE = REPO / "SETUP.md"
-SETUP_COMMAND = REPO / ".claude" / "commands" / "setup.md"
+SETUP_COMMAND = REPO / ".agents" / "skills" / "setup" / "SKILL.md"
+SETUP_PATHS = (
+    REPO / ".agents" / "skills" / "setup" / "references" / "onboarding-paths.md"
+)
 
 
 def section(text: str, heading: str) -> str:
@@ -60,23 +63,28 @@ class TestForkWarningsAtTheDecisionPoint(unittest.TestCase):
 
 class TestSetupChecksOriginBeforeWriting(unittest.TestCase):
     def test_preflight_exists_and_precedes_profile_generation(self):
-        text = SETUP_COMMAND.read_text(encoding="utf-8")
+        skill_text = SETUP_COMMAND.read_text(encoding="utf-8")
+        paths_text = SETUP_PATHS.read_text(encoding="utf-8")
         self.assertIn(
             "git remote get-url origin",
-            text,
+            skill_text,
             "/setup must check where the working copy would publish to",
         )
-        preflight_at = text.index("git remote get-url origin")
-        writes_at = text.index("## Step 3: Generate Profile Files")
+        preflight_at = skill_text.index("git remote get-url origin")
+        step3_ref_at = skill_text.index("Follow the chosen path and Step 3")
         self.assertLess(
             preflight_at,
-            writes_at,
-            "the origin check must run before any profile file is written - the "
-            "existing Step 4 note fires after everything is already on disk",
+            step3_ref_at,
+            "the origin check must run before delegating to Step 3 profile generation",
+        )
+        self.assertIn(
+            "## Step 3: Generate Profile Files",
+            paths_text,
+            "onboarding-paths.md must define ## Step 3: Generate Profile Files",
         )
         self.assertIn(
             "public",
-            text[max(0, preflight_at - 2000) : preflight_at + 2000].lower(),
+            skill_text[max(0, preflight_at - 2000) : preflight_at + 2000].lower(),
             "the preflight must be about public visibility, not just remote presence",
         )
 

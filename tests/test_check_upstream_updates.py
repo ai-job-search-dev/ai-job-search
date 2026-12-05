@@ -14,17 +14,17 @@ TEMPLATE_URL = "https://github.com/ai-job-search-dev/ai-job-search.git"
 FORK_URL = "https://github.com/octocat/ai-job-search.git"
 
 FRAMEWORK_FILES = [
-    ".claude/skills/job-application-assistant/01-candidate-profile.md",
-    ".claude/skills/job-application-assistant/02-behavioral-profile.md",
-    ".claude/skills/job-application-assistant/03-writing-style.md",
-    ".claude/skills/job-application-assistant/04-job-evaluation.md",
-    ".claude/skills/job-application-assistant/05-cv-templates.md",
-    ".claude/skills/job-application-assistant/06-cover-letter-templates.md",
-    ".claude/skills/job-application-assistant/07-interview-prep.md",
-    ".claude/skills/job-application-assistant/08-application-forms.md",
-    ".claude/skills/job-application-assistant/09-web-research.md",
-    ".claude/skills/job-application-assistant/10-echo-traps.md",
-    ".claude/skills/job-application-assistant/SKILL.md",
+    ".agents/skills/job-application-assistant/references/01-candidate-profile.md",
+    ".agents/skills/job-application-assistant/references/02-behavioral-profile.md",
+    ".agents/skills/job-application-assistant/references/03-writing-style.md",
+    ".agents/skills/job-application-assistant/references/04-job-evaluation.md",
+    ".agents/skills/job-application-assistant/references/05-cv-templates.md",
+    ".agents/skills/job-application-assistant/references/06-cover-letter-templates.md",
+    ".agents/skills/job-application-assistant/references/07-interview-prep.md",
+    ".agents/skills/job-application-assistant/references/08-application-forms.md",
+    ".agents/skills/job-application-assistant/references/09-web-research.md",
+    ".agents/skills/job-application-assistant/references/10-echo-traps.md",
+    ".agents/skills/job-application-assistant/SKILL.md",
     "AGENTS.md",
 ]
 

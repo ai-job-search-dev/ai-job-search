@@ -897,7 +897,7 @@ class InputHandling(GuardFixture):
         # refused the way fetch_page.py refuses it, before anything is written.
         repo = Path(posting_guard.ROOT)
         targets = [
-            repo / ".claude" / "commands" / "ops" / "run.md",
+            repo / ".agents" / "skills" / "ops" / "run.md",
             repo / "notes.md",
         ]
         # On a case-insensitive filesystem (macOS, Windows) the repo has other
@@ -966,24 +966,24 @@ class InputHandling(GuardFixture):
         self.assertIn("refusing to read", err)
 
     def test_in_inside_the_repo_outside_documents_applications_is_refused(self):
-        code, out, err = self.run_main("--in", str(Path(posting_guard.ROOT) / "CLAUDE.md"), "--text")
+        code, out, err = self.run_main("--in", str(Path(posting_guard.ROOT) / "AGENTS.md"), "--text")
         self.assertEqual(code, 2, err)
         self.assertIn("refusing to read", err)
         self.assertNotIn("--- text ---", out)
 
     def test_symlinks_into_the_repo_are_refused_for_in_and_out(self):
         repo = Path(posting_guard.ROOT)
-        file_link = self.tmp / "claude.md"
-        dir_link = self.tmp / "claude-dir"
+        file_link = self.tmp / "agents.md"
+        dir_link = self.tmp / "agents-dir"
         try:
-            file_link.symlink_to(repo / "CLAUDE.md")
-            dir_link.symlink_to(repo / ".claude", target_is_directory=True)
+            file_link.symlink_to(repo / "AGENTS.md")
+            dir_link.symlink_to(repo / ".agents", target_is_directory=True)
         except OSError as exc:
             self.skipTest(f"symlinks unavailable: {exc}")
         code, out, err = self.run_main("--in", str(file_link), "--text")
         self.assertEqual(code, 2, err)
         self.assertNotIn("--- text ---", out)
-        target = repo / ".claude" / f"posting_guard_test_{os.getpid()}.md"
+        target = repo / ".agents" / f"posting_guard_test_{os.getpid()}.md"
         self.addCleanup(lambda: target.unlink(missing_ok=True))
         code, out, err = self.run_main("--text", "--out", str(dir_link / target.name), stdin_text="Job.\n")
         self.assertEqual(code, 2, err)

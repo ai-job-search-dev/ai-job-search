@@ -1,7 +1,7 @@
 # CI for the framework itself: LaTeX smoke compiles, skill/command lint,
 # CLI typechecks, and (upstream only) placeholder integrity.
 #
-# Fork-friendly by design: forks personalize CLAUDE.md, the skill files, and
+# Fork-friendly by design: forks personalize .agents/profile.md, the skill files, and
 # cv/main_example.tex via /setup, so the placeholder-integrity job and the
 # exact page-count/content assertions run only on the upstream template repo.
 # Compile success, lint correctness, and an extractable PDF text layer are
@@ -15,9 +15,9 @@
 # terms forbid automated requests). Live portal testing stays a local,
 # on-demand step.
 #
-# Security posture: this template ships pre-approved Claude Code permissions
-# and CLI code that every fork user executes, so the security-guards job
-# fails PRs that widen settings.json permissions, weaken the personal-data
+# Security posture: this template ships read-only subagent definitions
+# and CLI code that fork users execute, so the security-guards job
+# fails PRs that widen agent/skill tool grants, weaken the personal-data
 # gitignore rules, or add package lifecycle scripts; dependency-review flags
 # newly introduced vulnerable/malicious dependencies. Honest limit: a PR can
 # edit this workflow itself, so these guards catch accidents and casual
@@ -93,8 +93,8 @@ jobs:
   python-tests-windows:
     # Linux-green says nothing about Windows file locking, console encodings or
     # path handling, and many users run Windows: #480 and #486 passed every Linux
-    # leg and failed there. The suite runs under Git Bash, the shell Claude Code
-    # uses for its Bash tool on Windows, with stdout left at the Windows default
+    # encoding, so a cp1252 crash shows up here the way it does for a user.
+    # The suite runs under Git Bash with stdout left at the Windows default
     # encoding, so a cp1252 crash shows up here the way it does for a user.
     name: Python tool tests (Windows, Python 3.14)
     needs: [lint, security-guards]
@@ -316,10 +316,10 @@ jobs:
               fail=1
             fi
           }
-          check CLAUDE.md '\[YOUR_NAME\]'
+          check .agents/profile.md '\[YOUR_NAME\]'
           check cv/main_example.tex '\\name{\[First\]}{\[Last\]}'
           check cv/main_example.tex '\\email{\[your\.email@example\.com\]}'
           check cover_letters/cover_example.tex '\[YOUR NAME\]'
-          check .claude/skills/job-application-assistant/01-candidate-profile.md '\[YOUR_EMAIL\]'
-          check .claude/skills/job-application-assistant/04-job-evaluation.md '\[YOUR_PRIMARY_SKILLS\]'
+          check .agents/skills/job-application-assistant/references/01-candidate-profile.md '\[YOUR_EMAIL\]'
+          check .agents/skills/job-application-assistant/references/04-job-evaluation.md '\[YOUR_PRIMARY_SKILLS\]'
           exit $fail

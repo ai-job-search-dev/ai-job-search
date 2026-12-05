@@ -45,89 +45,52 @@ class LinterRepoFixture(unittest.TestCase):
             encoding="utf-8",
         )
 
-        command = self.root / ".claude" / "commands" / "setup.md"
-        command.parent.mkdir(parents=True)
-        command.write_text("# /setup - Test setup command\n", encoding="utf-8")
-
-        skill = self.root / ".claude" / "skills" / "example" / "SKILL.md"
+        skill = self.root / ".agents" / "skills" / "example" / "SKILL.md"
         skill.parent.mkdir(parents=True)
         skill.write_text(
             "---\nname: example\ndescription: Example skill\n---\n",
             encoding="utf-8",
+            newline="\n",
         )
 
-        self.settings = self.root / ".claude" / "settings.json"
-        self.write_settings({"permissions": {"allow": []}})
+        self.portal_skill = self.root / ".agents" / "skills" / "example-search" / "SKILL.md"
+        self.portal_skill.parent.mkdir(parents=True)
+        self.portal_skill.write_text(
+            "---\nname: example-search\ndescription: Example portal skill\n---\n",
+            encoding="utf-8",
+            newline="\n",
+        )
 
-    def write_settings(self, data):
-        self.settings.write_text(json.dumps(data), encoding="utf-8")
+        self.agent = self.root / ".agents" / "agents" / "example.md"
+        self.agent.parent.mkdir(parents=True)
+        self.agent.write_text(
+            "---\nname: example\ndescription: Example agent\ntools: read_file, search_web, run_command\n---\n",
+            encoding="utf-8",
+            newline="\n",
+        )
 
 
-class SettingsShapeTests(LinterRepoFixture):
-    def test_valid_settings_pass(self):
+class SkillAndAgentCheckTests(LinterRepoFixture):
+    """check_skill() and check_agent() are the linter's main job."""
+
+    def write_skill(self, frontmatter: str, portal: bool = False):
+        skill = self.portal_skill if portal else (self.root / ".agents" / "skills" / "example" / "SKILL.md")
+        skill.write_text(frontmatter, encoding="utf-8", newline="\n")
+
+    def test_valid_fixture_passes(self):
         result = run_linter(self.root)
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("lint_skills: OK", result.stdout)
 
-    def test_invalid_json_fails_cleanly(self):
-        self.settings.write_text("{not json", encoding="utf-8")
-
-        result = run_linter(self.root)
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(".claude/settings.json", result.stdout)
-        self.assertNotIn("Traceback", result.stderr)
-
-    def test_non_object_root_fails_cleanly(self):
-        for data in ([], "settings", 1, None):
-            with self.subTest(data=data):
-                self.write_settings(data)
-
-                result = run_linter(self.root)
-
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("top-level JSON value to be an object", result.stdout)
-                self.assertNotIn("Traceback", result.stderr)
-
-    def test_non_object_permissions_fails_cleanly(self):
-        for permissions in ([], "permissions", 1, None):
-            with self.subTest(permissions=permissions):
-                self.write_settings({"permissions": permissions})
-
-                result = run_linter(self.root)
-
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("expected permissions to be an object", result.stdout)
-                self.assertNotIn("Traceback", result.stderr)
-
-    def test_non_list_allow_fails_cleanly(self):
-        for allow in ({}, "Bash(bun run:*)", 1, None):
-            with self.subTest(allow=allow):
-                self.write_settings({"permissions": {"allow": allow}})
-
-                result = run_linter(self.root)
-
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("expected permissions.allow to be a list", result.stdout)
-                self.assertNotIn("Traceback", result.stderr)
-class SkillAndCommandCheckTests(LinterRepoFixture):
-    """check_skill()/check_command() are the linter's main job and were
-    previously untested - only check_settings() had coverage, so deleting
-    e.g. the missing-allowed-tools error survived the whole suite (review
-    finding F23, 2026-08-19)."""
-
-    def write_skill(self, frontmatter: str):
-        skill = self.root / ".claude" / "skills" / "example" / "SKILL.md"
-        skill.write_text(frontmatter, encoding="utf-8")
-
     def test_allowed_tools_referencing_a_missing_file_fails(self):
         self.write_skill(
             "---\n"
-            "name: example\n"
-            "description: Example skill\n"
-            "allowed-tools: Bash(bun run .claude/skills/example/DOES_NOT_EXIST.ts *)\n"
-            "---\n"
+            "name: example-search\n"
+            "description: Example portal skill\n"
+            "allowed-tools: Bash(bun run .agents/skills/example-search/DOES_NOT_EXIST.ts *)\n"
+            "---\n",
+            portal=True,
         )
 
         result = run_linter(self.root)
@@ -137,19 +100,57 @@ class SkillAndCommandCheckTests(LinterRepoFixture):
         self.assertIn("DOES_NOT_EXIST.ts", result.stdout)
 
     def test_allowed_tools_referencing_an_existing_file_passes(self):
-        target = self.root / ".claude" / "skills" / "example" / "cli.ts"
-        target.write_text("// present\n", encoding="utf-8")
+        target = self.root / ".agents" / "skills" / "example-search" / "cli.ts"
+        target.write_text("// present\n", encoding="utf-8", newline="\n")
         self.write_skill(
             "---\n"
-            "name: example\n"
-            "description: Example skill\n"
-            "allowed-tools: Bash(bun run .claude/skills/example/cli.ts *)\n"
-            "---\n"
+            "name: example-search\n"
+            "description: Example portal skill\n"
+            "allowed-tools: Bash(bun run .agents/skills/example-search/cli.ts *)\n"
+            "---\n",
+            portal=True,
         )
 
         result = run_linter(self.root)
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_core_skill_with_allowed_tools_fails(self):
+        self.write_skill(
+            "---\n"
+            "name: example\n"
+            "description: Example skill\n"
+            "allowed-tools: read_file\n"
+            "---\n"
+        )
+
+        result = run_linter(self.root)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("core skill must not declare 'allowed-tools'", result.stdout)
+
+    def test_skill_with_claude_only_frontmatter_fails(self):
+        for key in ("when_to_use: trigger", "disable-model-invocation: true", "paths: *.md", "hooks: true", "tools: read_file"):
+            with self.subTest(key=key):
+                self.write_skill(
+                    "---\n"
+                    "name: example\n"
+                    "description: Example skill\n"
+                    f"{key}\n"
+                    "---\n"
+                )
+                result = run_linter(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("unsupported Claude-only key", result.stdout)
+
+    def test_skill_with_crlf_line_endings_fails(self):
+        skill = self.root / ".agents" / "skills" / "example" / "SKILL.md"
+        skill.write_bytes(b"---\r\nname: example\r\ndescription: Example skill\r\n---\r\n")
+
+        result = run_linter(self.root)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("must use LF line endings", result.stdout)
 
     def test_frontmatter_missing_description_fails(self):
         self.write_skill("---\nname: example\ndescription:\n---\n")
@@ -159,14 +160,21 @@ class SkillAndCommandCheckTests(LinterRepoFixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing required key 'description'", result.stdout)
 
-    def test_command_without_slash_title_fails(self):
-        command = self.root / ".claude" / "commands" / "setup.md"
-        command.write_text("# setup - missing the slash\n", encoding="utf-8")
+    def test_agent_missing_frontmatter_fails(self):
+        self.agent.write_text("# No frontmatter\n", encoding="utf-8")
 
         result = run_linter(self.root)
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("must start with a '# /<name>' title", result.stdout)
+        self.assertIn("missing YAML frontmatter", result.stdout)
+
+    def test_agent_missing_description_fails(self):
+        self.agent.write_text("---\nname: example\ndescription:\n---\n", encoding="utf-8")
+
+        result = run_linter(self.root)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing required key 'description'", result.stdout)
 
 
 if __name__ == "__main__":

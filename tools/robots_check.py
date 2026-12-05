@@ -4,7 +4,7 @@
 The retry exists to get past bot-filtering firewalls on sites whose robots.txt
 permits access. It is never used to override a site that has said no.
 
-WebFetch identifies itself as Claude-User and honors robots.txt, so a 403 has
+Some automated web fetchers identify themselves as Claude-User and honor robots.txt, so a 403 has
 two very different causes: a WAF default on a site whose published policy
 allows access, or a site that has actually declined. This tells them apart.
 
