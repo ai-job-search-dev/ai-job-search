@@ -168,7 +168,9 @@ VARIATION_RUN = re.compile("[︀-️\U000E0100-\U000E01EF]{2,}")
 # under 3px/pt or under 0.2em/rem, zero scale in transform or standalone scale,
 # clip-path inset(50% to 100%) for 1-2 values or 100% in any inset position
 # (excluding trailing `round` radii), and off-screen offsets from -900 (px/em/rem)
-# or -100vw/vh.
+# or -100vw/vh. A first inset value of 100% hides the box whatever follows it,
+# up to `)`, `;`, the end of the style or an unclosed `/*` (_style has already
+# removed closed comments, so any `/*` left runs to the end).
 HIDDEN_STYLE = re.compile(
     r"(?:^|;)\s*(?:display\s*:\s*none"
     r"|visibility\s*:\s*(?:hidden|collapse)"
@@ -178,6 +180,7 @@ HIDDEN_STYLE = re.compile(
     r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
+    r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
     r"|clip-path\s*:\s*inset\(\s*(?:(?:(?!round\b)[^\s;)]+\s+){0,3}100(?:\.0+)?%(?:\s+(?!round\b)[^\s;)]+){0,3}|(?:5\d|[6-9]\d|100)(?:\.\d+)?%(?:\s+(?!round\b)[^\s;)]+)?|(?!round\b)[^\s;)]+\s+(?:5\d|[6-9]\d|100)(?:\.\d+)?%)(?:\s+round\b[^;)]*|\s*)(?:\)|\Z)"
     r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
     re.I,
