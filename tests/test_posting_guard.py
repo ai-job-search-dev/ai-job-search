@@ -245,6 +245,85 @@ class HiddenContent(GuardFixture):
         self.assertIn("Visible", self.text_of(out))
         self.assertLess(elapsed, 0.5, f"Transform pattern backtracked: took {elapsed:.2f}s")
 
+    def test_narrower_css_invisibility_variants_are_removed_via_cli(self):
+        # #785: narrower CSS invisibility tricks must be stripped while
+        # ordinary readable styles stay visible.
+        hidden_samples = [
+            ("opacity: 0.001", "secret-near-zero-opacity"),
+            ("opacity: .01", "secret-dot-zero-one-opacity"),
+            ("font-size: 1pt", "secret-tiny-1pt"),
+            ("font-size: 0.1em", "secret-tiny-01em"),
+            ("font-size: 0.1rem", "secret-tiny-01rem"),
+            ("clip-path: inset(50% 50%)", "secret-inset-50-50"),
+            ("clip-path: inset(50% 0)", "secret-inset-50-0"),
+            ("clip-path: inset(0 50%)", "secret-inset-0-50"),
+            ("clip-path: inset(0 100%)", "secret-inset-0-100"),
+            ("clip-path: inset(100.5%)", "secret-inset-100-5"),
+            ("color: red; clip-path: inset(100%", "secret-unclosed-inset"),
+            ("clip-path: inset(50% round 10px)", "secret-inset-50-round"),
+            ("clip-path: inset(100%/**/0)", "secret-inset-100-comment"),
+            ("clip-path: inset(100.5%/**/0)", "secret-comment-inset-100-5"),
+            ("clip-path: inset(100% calc(1px + 1px + 1px))", "secret-inset-100-calc"),
+            ("clip-path: inset(100%round 5px", "secret-inset-100-unclosed-round"),
+            ("clip-path: inset(100% /* a; b", "secret-inset-100-open-comment"),
+            ("position: absolute; left: -900px", "secret-left-900px"),
+            ("position: absolute; left: -100vw", "secret-left-100vw"),
+            ("position: absolute; top: -100vh", "secret-top-100vh"),
+            ("transform: scale(1, 0)", "secret-transform-scale-1-0"),
+            ("transform: scale3d(1, 0, 1)", "secret-transform-scale3d-1-0-1"),
+            ("scale: 0", "secret-standalone-scale-0"),
+            ("scale: 1 0", "secret-standalone-scale-1-0"),
+        ]
+        visible_samples = [
+            ("opacity: 0.5", "Visible semi-transparent text."),
+            ("font-size: 0.9em", "Visible 0.9em text."),
+            ("font-size: 10pt", "Visible 10pt text."),
+            ("position: absolute; left: -100px", "Visible small offset text."),
+            ("position: absolute; left: -50vw", "Visible half-viewport offset text."),
+            ("clip-path: inset(10% 10%)", "Visible small inset text."),
+            ("clip-path: inset(0); width: 100%", "Visible full-width inset text."),
+            ("clip-path: inset(10px); height: 100%", "Visible full-height inset text."),
+            ("clip-path: inset(0 round 100%)", "Visible rounded inset text."),
+            ("clip-path: inset(100%; color: red", "Visible invalid unclosed inset text."),
+            ("transform: scale(1, 0.5)", "Visible squished y text."),
+            ("scale: 0.5", "Visible half standalone scale text."),
+            ("--scale: 0", "Visible custom property scale text."),
+        ]
+        body = "".join(f"<div style='{st}'>{txt}</div>" for st, txt in hidden_samples)
+        body += "".join(f"<p style='{st}'>{txt}</p>" for st, txt in visible_samples)
+        page = self.write("page.html", f"<html><body>{body}</body></html>")
+
+        code, out, err = self.run_main("--in", str(page), "--html", "--json")
+        self.assertEqual(code, 0, err)
+        text = self.text_of(out)
+        for _, secret in hidden_samples:
+            self.assertNotIn(secret, text)
+        for _, visible in visible_samples:
+            self.assertIn(visible, text)
+        f = self.findings_of(out)
+        self.assertEqual(len(f["hidden_blocks"]), len(hidden_samples))
+
+    def test_narrower_css_patterns_have_linear_backtracking_bound(self):
+        stress_styles = (
+            f"opacity:{'0' * 40000}1",
+            f"opacity:.{'0' * 20000}5.",
+            f"clip-path: inset(10% {' ' * 40000}10%)",
+            f"clip-path: inset(100% round{' ' * 40000};",
+            f"transform: scale({'1' * 40000}, 1)",
+            f"transform:{'scale(' * 20000}",
+            f"transform:scale({' ' * 40000}",
+            f"scale:{'1' * 40000} {'1' * 1000}",
+        )
+        for style in stress_styles:
+            with self.subTest(style=style[:25]):
+                html = f"<html><body><p style='{style}'>Visible</p></body></html>"
+                t0 = time.perf_counter()
+                code, out, err = self.run_main("--html", "--json", stdin_text=html)
+                elapsed = time.perf_counter() - t0
+                self.assertEqual(code, 0, err)
+                self.assertIn("Visible", self.text_of(out))
+                self.assertLess(elapsed, 0.5, f"Pattern backtracked on {style[:25]}: {elapsed:.2f}s")
+
 
 class InvisibleCharacters(GuardFixture):
     def test_zero_width_laced_instruction_is_normalised_and_flagged(self):

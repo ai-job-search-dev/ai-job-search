@@ -164,16 +164,25 @@ RGI_TAG_FLAG = re.compile(
 VARIATION = re.compile("[︀-️\U000E0100-\U000E01EF]")
 VARIATION_RUN = re.compile("[︀-️\U000E0100-\U000E01EF]{2,}")
 
+# Inline CSS invisibility thresholds (#785): opacity below 0.1, font-size
+# under 3px/pt or under 0.2em/rem, zero scale in transform or standalone scale,
+# clip-path inset(50% to 100%) for 1-2 values or 100% in any inset position
+# (excluding trailing `round` radii), and off-screen offsets from -900 (px/em/rem)
+# or -100vw/vh. A first inset value of 100% hides the box whatever follows it,
+# up to `)`, `;`, the end of the style or an unclosed `/*` (_style has already
+# removed closed comments, so any `/*` left runs to the end).
 HIDDEN_STYLE = re.compile(
     r"(?:^|;)\s*(?:display\s*:\s*none"
     r"|visibility\s*:\s*(?:hidden|collapse)"
-    r"|opacity\s*:\s*0(?![.\d]*[1-9])"
-    r"|font-size\s*:\s*(?:0(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|[012](?:\.\d+)?px(?![\w.%]))"
-    r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*0(?![.\d]*[1-9])"
+    r"|opacity\s*:\s*(?:0+(?:\.0+)?|0*\.0\d*)(?![.\d])"
+    r"|font-size\s*:\s*(?:0+(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|(?:0?\.\d+|[12](?:\.\d+)?)(?:px|pt)(?![\w.%])|0?\.[01]\d*(?:em|rem)(?![\w.%]))"
+    r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*(?:[^\s,;()][^,;()]*,\s*)?0+(?:\.0+)?(?![.\d])"
+    r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
-    r"|clip-path\s*:\s*inset\(\s*(?:100%|(?:5\d|[6-9]\d|100)(?:\.\d+)?%\s*\))"
-    r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:99\d+|\d{4,})(?:px|em|rem))",
+    r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
+    r"|clip-path\s*:\s*inset\(\s*(?:(?:(?!round\b)[^\s;)]+\s+){0,3}100(?:\.0+)?%(?:\s+(?!round\b)[^\s;)]+){0,3}|(?:5\d|[6-9]\d|100)(?:\.\d+)?%(?:\s+(?!round\b)[^\s;)]+)?|(?!round\b)[^\s;)]+\s+(?:5\d|[6-9]\d|100)(?:\.\d+)?%)(?:\s+round\b[^;)]*|\s*)(?:\)|\Z)"
+    r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
     re.I,
 )
 PRESTRIP = re.compile(r"<!DOCTYPE[^>]*>|<\?[^>]*\?>", re.I)
