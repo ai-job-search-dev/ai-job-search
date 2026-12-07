@@ -262,6 +262,7 @@ class Candidates(RankStateCase):
             {
                 "suffix": entry(company="Acme", title="SOC Lead"),
                 "country": entry(company="Beta Denmark ApS", title="SOC Lead"),
+                "two_word_country": entry(company="Gamma South Korea", title="SOC Lead"),
                 "same_role": entry(company="Acme", title="SOC Analyst"),
                 "unrelated": entry(company="Acmecorp", title="SOC Lead"),
             }
@@ -269,17 +270,23 @@ class Candidates(RankStateCase):
         tracker = self.write_tracker(
             ("2026-08-01", "Acme A/S", "SOC Analyst", "rejected"),
             ("2026-08-02", "Beta", "SOC Analyst", "interview"),
+            ("2026-08-03", "Gamma", "SOC Analyst", "applied"),
         )
         out = self.run_tool("candidates", "--tracker", str(tracker))
         rows = {row["key"]: row for row in out["selected"]}
         self.assertEqual(
             set(rows),
-            {"suffix", "country", "same_role", "unrelated"},
+            {"suffix", "country", "two_word_country", "same_role", "unrelated"},
             "Acme vs Acme A/S is not an exact company+role match, so the exclusion keeps it",
         )
         self.assertEqual(rows["suffix"]["prior_outcome"]["company"], "Acme A/S")
         self.assertEqual(rows["same_role"]["prior_outcome"]["company"], "Acme A/S")
         self.assertEqual(rows["country"]["prior_outcome"]["company"], "Beta")
+        self.assertEqual(
+            rows["two_word_country"]["prior_outcome"]["company"],
+            "Gamma",
+            "the longest country name is stripped, not just its last word",
+        )
         self.assertNotIn("prior_outcome", rows["unrelated"], "only whole trailing words are stripped")
 
     def test_the_latest_row_wins_whatever_its_status_and_a_bad_date_is_never_guessed(self):
