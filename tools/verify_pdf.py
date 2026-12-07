@@ -14,9 +14,17 @@ the raw text layer an ATS parser actually sees.
 layer for a year joined to a Unicode dash - the en-dash LaTeX makes from `--`, which
 a Workday import dropped along with the date (`05-cv-templates.md`, "Date fields
 must be ASCII ranges") - and fails naming each hit with its code point.
+
+`--check-text-layer` also reads the raw layer, failing when `(cid:NNN)` fallback
+glyph tokens or `U+FFFD` Unicode replacement characters appear.
+
+`--keyword` checks advisory keyword coverage against `normalize_text()` output using
+case-insensitive, punctuation-safe token boundaries and never exits non-zero on
+missing terms. `--json` emits a structured UTF-8 report on stdout.
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -221,6 +229,174 @@ def find_non_ascii_date_ranges(text):
     return hits
 
 
+CID_TOKEN = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
+REPLACEMENT_CHAR = "\ufffd"
+_MAX_EXCERPT_LEN = 80
+_MAX_DEFECT_EXCERPTS = 10
+_WORD_CHAR = re.compile(r"\w")
+
+
+def _excerpt_for_line(line, find_span, limit=_MAX_EXCERPT_LEN):
+    """Return a whitespace-collapsed line excerpt of at most `limit` chars showing a hit."""
+    collapsed = " ".join(line.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    span = find_span(collapsed)
+    if span is None or span[1] <= limit:
+        return collapsed[:limit]
+    start, end = span
+    half = max(0, (limit - (end - start)) // 2)
+    win_start = max(0, start - half)
+    win_end = min(len(collapsed), win_start + limit)
+    win_start = max(0, win_end - limit)
+    return collapsed[win_start:win_end]
+
+
+def find_text_layer_defects(text):
+    """Scan raw extracted text for ATS-breaking text-layer encoding defects.
+
+    Detects `(cid:NNN)` font-encoding fallback tokens (case-insensitive) and
+    U+FFFD Unicode replacement characters on the raw text layer before
+    `normalize_text()` folds anything. Harmless icon-font glyph names and
+    ordinary punctuation are intentionally ignored.
+    """
+    cid_count = 0
+    cid_excerpts = []
+    repl_count = 0
+    repl_excerpts = []
+
+    def _first_cid_span(s):
+        m = CID_TOKEN.search(s)
+        return m.span() if m else None
+
+    def _first_repl_span(s):
+        idx = s.find(REPLACEMENT_CHAR)
+        return (idx, idx + 1) if idx != -1 else None
+
+    for line in text.splitlines():
+        cid_matches = list(CID_TOKEN.finditer(line))
+        if cid_matches:
+            cid_count += len(cid_matches)
+            if len(cid_excerpts) < _MAX_DEFECT_EXCERPTS:
+                cid_excerpts.append(_excerpt_for_line(line, _first_cid_span))
+
+        line_repl = line.count(REPLACEMENT_CHAR)
+        if line_repl:
+            repl_count += line_repl
+            if len(repl_excerpts) < _MAX_DEFECT_EXCERPTS:
+                repl_excerpts.append(_excerpt_for_line(line, _first_repl_span))
+
+    return {
+        "cid_tokens": {"count": cid_count, "excerpts": cid_excerpts},
+        "replacement_chars": {"count": repl_count, "excerpts": repl_excerpts},
+    }
+
+
+def _format_text_layer_defect_error(defects, extractor):
+    parts = []
+    cid = defects["cid_tokens"]
+    if cid["count"]:
+        listed = "; ".join(repr(excerpt) for excerpt in cid["excerpts"])
+        parts.append(f"{cid['count']} (cid:NNN) token(s) in {listed}")
+    repl = defects["replacement_chars"]
+    if repl["count"]:
+        listed = "; ".join(repr(excerpt) for excerpt in repl["excerpts"])
+        parts.append(f"{repl['count']} U+FFFD replacement character(s) in {listed}")
+    return (
+        "text layer has parseability defects - an ATS will misread or drop affected "
+        f"text: {'; '.join(parts)} (extractor: {extractor})"
+    )
+
+
+def _keyword_pattern(term):
+    """Compile a case-insensitive, punctuation-safe boundary regex for `term`.
+
+    Boundaries prevent substring false positives (`Go` in `Google`, `R` in `REST`,
+    `SQL` in `NoSQL`, `C` in `C++`/`C#`, `.NET` in `example.net`) while allowing
+    symbol-bearing technical tokens (`C++`, `C#`, `.NET`, `Node.js`, `CI/CD`) and
+    multi-word phrases to match cleanly in normalized text.
+    """
+    norm = normalize_text(term)
+    if not norm:
+        raise ValueError("keyword must not be empty")
+    if _WORD_CHAR.match(norm[0]):
+        left = r"(?<!\w)"
+    else:
+        left = rf"(?<![\w{re.escape(norm[0])}])"
+    if _WORD_CHAR.match(norm[-1]):
+        right = r"(?!(?:\w|\+\+|#))"
+    else:
+        right = rf"(?![\w{re.escape(norm[-1])}])"
+    return re.compile(f"{left}{re.escape(norm)}{right}", re.IGNORECASE)
+
+
+def check_keyword_coverage(normalized_text, keywords):
+    """Match advisory keywords against normalized text, preserving caller order.
+
+    Deduplicates inputs case-insensitively after `normalize_text()` folding and
+    skips blank entries. Never raises on missing keywords.
+    """
+    haystack = normalize_text(normalized_text).casefold()
+    covered = []
+    missing = []
+    seen = set()
+
+    for raw in keywords:
+        display = " ".join(str(raw).split())
+        folded = normalize_text(display).casefold()
+        if not folded or folded in seen:
+            continue
+        seen.add(folded)
+        pattern = _keyword_pattern(folded)
+        if pattern.search(haystack):
+            covered.append(display)
+        else:
+            missing.append(display)
+
+    total = len(covered) + len(missing)
+    coverage_pct = round(len(covered) * 100.0 / total, 1) if total else None
+    return {
+        "covered": covered,
+        "missing": missing,
+        "total": total,
+        "coverage_pct": coverage_pct,
+    }
+
+
+def format_keyword_summary(coverage):
+    """Render a compact one-line summary of advisory keyword coverage."""
+    total = coverage["total"]
+    if total == 0:
+        return "Keywords: 0/0"
+    covered_str = ", ".join(coverage["covered"]) or "none"
+    missing_str = ", ".join(coverage["missing"]) or "none"
+    return (
+        f"Keywords: {len(coverage['covered'])}/{total} ({coverage['coverage_pct']:.1f}%) "
+        f"- covered: {covered_str}; missing: {missing_str}"
+    )
+
+
+def _empty_report(pdf_path, errors=()):
+    return {
+        "pdf": str(pdf_path),
+        "extractor": None,
+        "pages": None,
+        "chars": 0,
+        "passed": False,
+        "errors": list(errors),
+        "text_layer_defects": {
+            "cid_tokens": {"count": 0, "excerpts": []},
+            "replacement_chars": {"count": 0, "excerpts": []},
+        },
+        "keywords": {
+            "covered": [],
+            "missing": [],
+            "total": 0,
+            "coverage_pct": None,
+        },
+    }
+
+
 def _extract_pypdf(pdf_path):
     """Return (text, pages) or None if pypdf is unavailable, raises, or yields no text."""
     try:
@@ -257,19 +433,28 @@ def extract_text_layer(pdf_path):
     return text, pages, "pdftotext"
 
 
-def verify_pdf(
+def _evaluate_pdf(
     pdf_path,
     expected_pages=None,
     min_chars=1,
     required_text=(),
     dump_text=None,
     ascii_dates=False,
+    check_text_layer=False,
+    keywords=(),
 ):
     pdf_path = Path(pdf_path)
     if not pdf_path.is_file():
-        raise VerificationError(f"PDF does not exist: {pdf_path}")
+        return _empty_report(pdf_path, [f"PDF does not exist: {pdf_path}"]), None
 
-    extracted_text, actual_pages, extractor = extract_text_layer(pdf_path)
+    try:
+        extracted_text, actual_pages, extractor = extract_text_layer(pdf_path)
+    except VerificationError as exc:
+        return _empty_report(pdf_path, [str(exc)]), None
+
+    normalized = normalize_text(extracted_text)
+    defects = find_text_layer_defects(extracted_text)
+    keyword_report = check_keyword_coverage(normalized, keywords)
 
     # Write dump *before* the checks so a failed verification still leaves a .txt
     if dump_text is not None:
@@ -281,25 +466,34 @@ def verify_pdf(
                 encoding="utf-8",
             )
         except OSError as exc:
-            raise VerificationError(
-                f"could not write --dump-text to {dump_path}: {exc}"
-            ) from exc
+            report = {
+                "pdf": str(pdf_path),
+                "extractor": extractor,
+                "pages": actual_pages,
+                "chars": len(normalized),
+                "passed": False,
+                "errors": [f"could not write --dump-text to {dump_path}: {exc}"],
+                "text_layer_defects": defects,
+                "keywords": keyword_report,
+            }
+            return report, extracted_text
+
+    errors = []
 
     if expected_pages is not None and actual_pages != expected_pages:
-        raise VerificationError(
+        errors.append(
             f"expected {expected_pages} page(s), found {actual_pages} (extractor: {extractor})"
         )
 
-    normalized = normalize_text(extracted_text)
     if len(normalized) < min_chars:
-        raise VerificationError(
+        errors.append(
             f"text layer has {len(normalized)} character(s); expected at least {min_chars} "
             f"(extractor: {extractor})"
         )
 
     for required in required_text:
         if normalize_text(required) not in normalized:
-            raise VerificationError(
+            errors.append(
                 f"text layer is missing required text: {required!r} (extractor: {extractor})"
             )
 
@@ -307,13 +501,54 @@ def verify_pdf(
         hits = find_non_ascii_date_ranges(extracted_text)
         if hits:
             listed = "; ".join(f"U+{ord(dash):04X} in {line[:80]!r}" for line, dash in hits)
-            raise VerificationError(
+            errors.append(
                 f"{len(hits)} date range(s) joined by a non-ASCII dash - an ATS that splits "
                 f"ranges on U+002D drops the date; write the date argument with a single "
                 f"ASCII hyphen (05-cv-templates.md, 'Date fields must be ASCII ranges'): "
                 f"{listed} (extractor: {extractor})"
             )
-    return extractor, extracted_text, actual_pages
+
+    if check_text_layer and (
+        defects["cid_tokens"]["count"] or defects["replacement_chars"]["count"]
+    ):
+        errors.append(_format_text_layer_defect_error(defects, extractor))
+
+    report = {
+        "pdf": str(pdf_path),
+        "extractor": extractor,
+        "pages": actual_pages,
+        "chars": len(normalized),
+        "passed": len(errors) == 0,
+        "errors": errors,
+        "text_layer_defects": defects,
+        "keywords": keyword_report,
+    }
+    return report, extracted_text
+
+
+def verify_pdf(
+    pdf_path,
+    expected_pages=None,
+    min_chars=1,
+    required_text=(),
+    dump_text=None,
+    ascii_dates=False,
+    check_text_layer=False,
+    keywords=(),
+):
+    report, extracted_text = _evaluate_pdf(
+        pdf_path,
+        expected_pages=expected_pages,
+        min_chars=min_chars,
+        required_text=required_text,
+        dump_text=dump_text,
+        ascii_dates=ascii_dates,
+        check_text_layer=check_text_layer,
+        keywords=keywords,
+    )
+    if not report["passed"]:
+        raise VerificationError(report["errors"][0])
+    return report["extractor"], extracted_text, report["pages"]
 
 
 def build_parser():
@@ -352,6 +587,28 @@ def build_parser():
             "never folds, unlike --contains"
         ),
     )
+    parser.add_argument(
+        "--check-text-layer",
+        action="store_true",
+        help=(
+            "fail if the raw text layer contains (cid:NNN) glyph fallback tokens "
+            "or U+FFFD replacement characters"
+        ),
+    )
+    parser.add_argument(
+        "--keyword",
+        action="append",
+        default=[],
+        help=(
+            "advisory job-posting keyword to check against the folded text layer "
+            "using punctuation-safe token boundaries; repeatable, never fails exit code"
+        ),
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="emit a structured UTF-8 JSON verification report on stdout",
+    )
     return parser
 
 
@@ -374,8 +631,31 @@ def main(argv=None):
     if args.dump_text is not None:
         reason = check_dump_target(args.dump_text)
         if reason:
-            print(f"Error: --dump-text {args.dump_text}: {reason}", file=sys.stderr)
+            message = f"--dump-text {args.dump_text}: {reason}"
+            if args.json:
+                print(
+                    json.dumps(
+                        _empty_report(args.pdf, [message]),
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+            else:
+                print(f"Error: {message}", file=sys.stderr)
             return 1
+    if args.json:
+        report, _ = _evaluate_pdf(
+            args.pdf,
+            expected_pages=args.pages,
+            min_chars=args.min_chars,
+            required_text=args.contains,
+            dump_text=args.dump_text,
+            ascii_dates=args.ascii_dates,
+            check_text_layer=args.check_text_layer,
+            keywords=args.keyword,
+        )
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0 if report["passed"] else 1
     try:
         extractor, text, pages = verify_pdf(
             args.pdf,
@@ -384,11 +664,16 @@ def main(argv=None):
             args.contains,
             dump_text=args.dump_text,
             ascii_dates=args.ascii_dates,
+            check_text_layer=args.check_text_layer,
+            keywords=args.keyword,
         )
     except VerificationError as exc:
         print(f"Error: {args.pdf}: {exc}", file=sys.stderr)
         return 1
     print(f"Verified {args.pdf} (extractor: {extractor}, pages: {pages})")
+    if args.keyword:
+        coverage = check_keyword_coverage(normalize_text(text), args.keyword)
+        print(format_keyword_summary(coverage))
     return 0
 
 

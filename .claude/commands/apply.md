@@ -314,10 +314,10 @@ An ATS parser reads the PDF's embedded **text layer**, not the rendered page —
 **1. Extract the text layer:**
 
 ```bash
-python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --ascii-dates --dump-text cv/main_<company>_<role>.txt
+python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --ascii-dates --check-text-layer --dump-text cv/main_<company>_<role>.txt
 ```
 
-`--ascii-dates` is the date-range check from `05-cv-templates.md` ("Date fields must be ASCII ranges"): it exits 1 if the raw text layer has a year joined to a Unicode dash - the en-dash LaTeX makes from `--`, which a Workday import dropped together with the date - naming each hit and its code point. It reads the raw layer, not the folded comparison `--contains` uses, which is why `--contains "2016-2024"` cannot catch this. The dump is written before the check runs, so a failure still leaves the `.txt`. Fix a hit in the `<CV_EXT>` date argument (a single ASCII hyphen), then re-run 5a-5c and re-extract.
+`--ascii-dates` is the date-range check from `05-cv-templates.md` ("Date fields must be ASCII ranges"): it exits 1 if the raw text layer has a year joined to a Unicode dash - the en-dash LaTeX makes from `--`, which a Workday import dropped together with the date - naming each hit and its code point. It reads the raw layer, not the folded comparison `--contains` uses, which is why `--contains "2016-2024"` cannot catch this. `--check-text-layer` also scans the raw layer, failing with line excerpts if `(cid:NNN)` glyph fallback tokens or `U+FFFD` replacement characters appear (while ignoring harmless icon-font glyph names). The dump is written before the checks run, so a failure still leaves the `.txt`. Fix a hit in the `<CV_EXT>` source (a single ASCII hyphen for dates, or font/encoding fixes for text-layer defects), then re-run 5a-5c and re-extract.
 
 The command prints `extractor: pypdf` or `extractor: pdftotext`. Record that name in the Step 6 report. Read the `.txt` file. If that tool is unavailable, the Poppler fallback is:
 
@@ -327,14 +327,20 @@ cd cv && pdftotext -layout -enc UTF-8 main_<company>_<role>.pdf main_<company>_<
 
 **2. Parseability checks** on the extracted text:
 
-- [ ] **Text extracted at all**, with no garbage runs: no `(cid:NNN)` markers, no `�` replacement characters, no stretches of missing text that are visible in the PDF
+- [ ] **Text extracted at all**, with no garbage runs: `--check-text-layer` above exited 0 (no `(cid:NNN)` markers, no `�` replacement characters), and no stretches of missing text that are visible in the PDF
 - [ ] **Email, phone, and the LinkedIn and GitHub URLs where the CV lists them, survive as literal text.** Icon fonts extract as glyph names (the stock template's contact line extracts as `MOBILE-ALT [+XX ...] • Envelope [your.email@...]`) — that noise is harmless, but the actual address, digits and URLs must be present. A contact detail carried only by an icon or a hyperlink target (link text such as `LinkedIn` with the URL only in the link) is invisible to an ATS; print the URL itself as the link text.
 - [ ] **Reading order matches the visual order** — section headings appear in the same sequence as on the page, and lines from different sections are not interleaved. The stock banking template is single-column and safe; custom templates registered via `/add-template` with sidebars or multi-column layouts are where this breaks.
 - [ ] **Dates recognizable and ASCII-joined** — each role and degree has its years present in the extraction with a start *and* an end, and `--ascii-dates` above exited 0. A bare single year (`2016`) is the half the flag cannot see: it imports as a start with no end, so read for it.
 
 Failures here are template-level problems: fix them in the `<CV_EXT>` source (e.g. print the email as text rather than icon-only), then re-run 5a–5c and re-extract. If a custom template's layout fundamentally scrambles extraction order, tell the user prominently — they may be trading ATS compatibility for looks.
 
-**3. Keyword coverage.** Reuse the required/preferred keyword list you extracted in Step 1 — do not re-derive it. Match each keyword against the extracted text, **in the posting's language** (when the posting's language differs from the CV language — e.g. a Danish posting against an English CV — a concept the CV legitimately covers in its own language counts as synonym-only; note the language difference). Report a table:
+**3. Keyword coverage.** Reuse the required/preferred keyword list you extracted in Step 1 — do not re-derive it. You can run a mechanical coverage pass against the extracted text layer with repeatable `--keyword` flags (add `--json` for structured output):
+
+```bash
+python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --keyword "<term 1>" --keyword "<term 2>"
+```
+
+`--keyword` matches case-insensitively with typographic folding and punctuation-safe token boundaries (so `C++`, `C#`, `.NET`, `Node.js`, `CI/CD`, and multi-word phrases match accurately without false substring hits) and is strictly advisory - it exits 0 even when terms are missing so genuine gaps stay visible rather than stuffed. Match each keyword against the extracted text, **in the posting's language** (when the posting's language differs from the CV language — e.g. a Danish posting against an English CV — a concept the CV legitimately covers in its own language counts as synonym-only; note the language difference). Report a table:
 
 | Keyword | Priority | Status | Note |
 |---------|----------|--------|------|

@@ -1,19 +1,30 @@
+import io
+import json
+import os
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from tools.verify_pdf import (
     ROOT,
     VerificationError,
+    _keyword_pattern,
     build_parser,
     check_dump_target,
+    check_keyword_coverage,
     extract_text_layer,
     find_non_ascii_date_ranges,
+    find_text_layer_defects,
+    format_keyword_summary,
+    main,
     normalize_text,
     parse_page_count,
-    main,
     run_tool,
     verify_pdf,
 )
@@ -388,6 +399,500 @@ class DumpTargetTests(unittest.TestCase):
         self.assertEqual(code, 1)
         mock_verify.assert_not_called()
         self.assertFalse(target.parent.exists(), "the CLI must not create the parent directory")
+
+
+def _pdf_escape(text):
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _make_minimal_pdf(lines):
+    """Build a minimal valid 1-page PDF containing ASCII text lines."""
+    stream_ops = ["BT", "/F1 12 Tf", "72 720 Td"]
+    for idx, line in enumerate(lines):
+        if idx > 0:
+            stream_ops.append("0 -16 Td")
+        stream_ops.append(f"({_pdf_escape(line)}) Tj")
+    stream_ops.append("ET")
+    stream_bytes = ("\n".join(stream_ops) + "\n").encode("ascii")
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+        ),
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        (
+            f"5 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+            + stream_bytes
+            + b"endstream\nendobj\n"
+        ),
+    ]
+
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    buf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        (
+            f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(buf)
+
+
+class FindTextLayerDefectsTests(unittest.TestCase):
+    def test_clean_stock_like_text_with_icon_glyph_names_has_no_defects(self):
+        text = (
+            "MOBILE-ALT [+45 12 34 56 78] \u2022 Envelope [your.email@example.com]\n"
+            "Professional Experience\n"
+            "Senior Analyst, 2020-2024 - Built Python & SQL analytics pipelines.\n"
+            "Universit\u00e9 de Gen\u00e8ve\n"
+        )
+        self.assertEqual(
+            find_text_layer_defects(text),
+            {
+                "cid_tokens": {"count": 0, "excerpts": []},
+                "replacement_chars": {"count": 0, "excerpts": []},
+            },
+        )
+
+    def test_detects_cid_tokens_case_insensitively_with_counts_and_excerpts(self):
+        text = (
+            "Skills: (cid:42) Python (CID:7)\n"
+            "Clean line\n"
+            "Summary: (Cid:128) analytics\n"
+        )
+        defects = find_text_layer_defects(text)
+        self.assertEqual(defects["cid_tokens"]["count"], 3)
+        self.assertEqual(
+            defects["cid_tokens"]["excerpts"],
+            ["Skills: (cid:42) Python (CID:7)", "Summary: (Cid:128) analytics"],
+        )
+        self.assertEqual(defects["replacement_chars"], {"count": 0, "excerpts": []})
+
+    def test_detects_unicode_replacement_characters(self):
+        text = "Header\nLed \ufffd\ufffd migration\nBuilt \ufffd pipeline\n"
+        defects = find_text_layer_defects(text)
+        self.assertEqual(defects["cid_tokens"], {"count": 0, "excerpts": []})
+        self.assertEqual(defects["replacement_chars"]["count"], 3)
+        self.assertEqual(
+            defects["replacement_chars"]["excerpts"],
+            ["Led \ufffd\ufffd migration", "Built \ufffd pipeline"],
+        )
+
+    def test_non_cid_parentheticals_are_not_flagged(self):
+        text = "Reference (id:42) and (cid:abc) and cid:42 without parens\n"
+        defects = find_text_layer_defects(text)
+        self.assertEqual(defects["cid_tokens"]["count"], 0)
+        self.assertEqual(defects["replacement_chars"]["count"], 0)
+
+    def test_long_line_excerpt_is_bounded_and_preserves_defect(self):
+        long_cid = ("A" * 110) + " (cid:99) trailing"
+        long_repl = ("B" * 110) + " \ufffd trailing"
+        defects = find_text_layer_defects(f"{long_cid}\n{long_repl}\n")
+        cid_excerpt = defects["cid_tokens"]["excerpts"][0]
+        repl_excerpt = defects["replacement_chars"]["excerpts"][0]
+        self.assertLessEqual(len(cid_excerpt), 80)
+        self.assertIn("(cid:99)", cid_excerpt)
+        self.assertLessEqual(len(repl_excerpt), 80)
+        self.assertIn("\ufffd", repl_excerpt)
+
+
+class KeywordCoverageTests(unittest.TestCase):
+    def test_technical_symbol_tokens_match_without_false_positives(self):
+        text = "Systems: C++, C#/.NET, Node.js, CI/CD pipelines, and machine\n  learning."
+        result = check_keyword_coverage(
+            text,
+            ["C++", "C#", ".NET", "Node.js", "CI/CD", "machine learning", "Rust"],
+        )
+        self.assertEqual(
+            result["covered"],
+            ["C++", "C#", ".NET", "Node.js", "CI/CD", "machine learning"],
+        )
+        self.assertEqual(result["missing"], ["Rust"])
+        self.assertEqual(result["total"], 7)
+        self.assertEqual(result["coverage_pct"], 85.7)
+
+    def test_word_boundaries_reject_substring_false_positives(self):
+        text = (
+            "Google Cloud, Golang, REST APIs, React, HR analytics, NoSQL, PostgreSQL, "
+            "C++ and C#, contact@example.net, Node.jsx, metadata pipeline"
+        )
+        result = check_keyword_coverage(
+            text,
+            ["Go", "R", "SQL", "C", ".NET", "Node.js", "data pipeline"],
+        )
+        self.assertEqual(result["covered"], [])
+        self.assertEqual(
+            result["missing"],
+            ["Go", "R", "SQL", "C", ".NET", "Node.js", "data pipeline"],
+        )
+        self.assertEqual(result["coverage_pct"], 0.0)
+
+    def test_standalone_short_tokens_match_with_common_separators(self):
+        text = "Languages: Go, R/Python, C/C++, SQL and NoSQL, (.NET), C++"
+        result = check_keyword_coverage(text, ["Go", "R", "C", "SQL", ".NET", "C++"])
+        self.assertEqual(result["covered"], ["Go", "R", "C", "SQL", ".NET", "C++"])
+        self.assertEqual(result["missing"], [])
+        self.assertEqual(result["coverage_pct"], 100.0)
+
+    def test_symbol_boundary_rejects_repeated_trailing_or_leading_symbols(self):
+        text = "C+++ C## ..NET xC++ ObjectiveC#"
+        result = check_keyword_coverage(text, ["C++", "C#", ".NET"])
+        self.assertEqual(result["covered"], [])
+        self.assertEqual(result["missing"], ["C++", "C#", ".NET"])
+
+    def test_typographic_and_nfc_folding_in_keyword_matching(self):
+        text = "Master\u2019s degree at Universite\u0301 de Gene\u0300ve (2016\u20132024)"
+        result = check_keyword_coverage(
+            text,
+            ["Master's degree", "Universit\u00e9 de Gen\u00e8ve", "2016-2024"],
+        )
+        self.assertEqual(
+            result["covered"],
+            ["Master's degree", "Universit\u00e9 de Gen\u00e8ve", "2016-2024"],
+        )
+        self.assertEqual(result["missing"], [])
+
+    def test_deduplicates_case_insensitively_preserving_caller_order_and_skips_blanks(self):
+        text = "Experienced in Python and data pipeline engineering."
+        result = check_keyword_coverage(
+            text,
+            ["Python", "data  pipeline", "python", "  PYTHON ", "", "   ", "Rust", "rust"],
+        )
+        self.assertEqual(result["covered"], ["Python", "data pipeline"])
+        self.assertEqual(result["missing"], ["Rust"])
+        self.assertEqual(result["total"], 3)
+        self.assertEqual(result["coverage_pct"], 66.7)
+
+    def test_empty_keywords_returns_null_percentage(self):
+        result = check_keyword_coverage("Python SQL", [])
+        self.assertEqual(
+            result,
+            {"covered": [], "missing": [], "total": 0, "coverage_pct": None},
+        )
+        self.assertEqual(format_keyword_summary(result), "Keywords: 0/0")
+
+    def test_keyword_pattern_rejects_empty_term(self):
+        with self.assertRaises(ValueError):
+            _keyword_pattern("   ")
+
+
+class VerifyPdfNewChecksAndCliTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.pdf = Path(self.temp_dir.name) / "example.pdf"
+        self.pdf.touch()
+
+    def test_new_flags_parse_with_safe_defaults(self):
+        default_args = build_parser().parse_args(["x.pdf"])
+        self.assertFalse(default_args.check_text_layer)
+        self.assertEqual(default_args.keyword, [])
+        self.assertFalse(default_args.json)
+
+        parsed = build_parser().parse_args(
+            ["x.pdf", "--check-text-layer", "--keyword", "Python", "--keyword", "C++", "--json"]
+        )
+        self.assertTrue(parsed.check_text_layer)
+        self.assertEqual(parsed.keyword, ["Python", "C++"])
+        self.assertTrue(parsed.json)
+
+    @patch("tools.verify_pdf._extract_pypdf", return_value=None)
+    @patch("tools.verify_pdf.run_tool")
+    def test_check_text_layer_rejects_cid_and_replacement_chars_and_writes_dump_first(
+        self, mock_run_tool, _pypdf
+    ):
+        layer = "Skills: (cid:42) Python\nSummary: Led \ufffd team\n"
+        mock_run_tool.side_effect = [layer, "Pages:          1\n", layer, "Pages:          1\n"]
+        dump = Path(self.temp_dir.name) / "dump.txt"
+
+        # Default (check_text_layer=False) stays backward-compatible.
+        verify_pdf(self.pdf)
+
+        with self.assertRaisesRegex(
+            VerificationError,
+            r"1 \(cid:NNN\) token\(s\).*\(cid:42\).*1 U\+FFFD replacement character\(s\)",
+        ):
+            verify_pdf(self.pdf, dump_text=dump, check_text_layer=True)
+
+        self.assertEqual(dump.read_text(encoding="utf-8"), layer)
+
+    @patch("tools.verify_pdf._extract_pypdf", return_value=("Python and C++ engineer", 2))
+    def test_cli_keyword_is_advisory_and_exits_zero_on_missing_terms(self, _pypdf):
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(
+                [str(self.pdf), "--keyword", "Python", "--keyword", "C++", "--keyword", "Rust"]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(err.getvalue(), "")
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("Verified", lines[0])
+        self.assertEqual(
+            lines[1],
+            "Keywords: 2/3 (66.7%) - covered: Python, C++; missing: Rust",
+        )
+
+    @patch("tools.verify_pdf._extract_pypdf", return_value=("Python and C++ engineer", 2))
+    def test_cli_without_keywords_keeps_single_line_output(self, _pypdf):
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([str(self.pdf)])
+        self.assertEqual(code, 0)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(
+            out.getvalue().splitlines(),
+            [f"Verified {self.pdf} (extractor: pypdf, pages: 2)"],
+        )
+
+    @patch("tools.verify_pdf._extract_pypdf", return_value=("Python and C++ engineer", 2))
+    def test_cli_json_pass_report_schema(self, _pypdf):
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(
+                [
+                    str(self.pdf),
+                    "--pages",
+                    "2",
+                    "--check-text-layer",
+                    "--keyword",
+                    "Python",
+                    "--keyword",
+                    "Rust",
+                    "--json",
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(err.getvalue(), "")
+        payload = json.loads(out.getvalue())
+        self.assertEqual(
+            set(payload.keys()),
+            {
+                "pdf",
+                "extractor",
+                "pages",
+                "chars",
+                "passed",
+                "errors",
+                "text_layer_defects",
+                "keywords",
+            },
+        )
+        self.assertEqual(payload["pdf"], str(self.pdf))
+        self.assertEqual(payload["extractor"], "pypdf")
+        self.assertEqual(payload["pages"], 2)
+        self.assertEqual(payload["chars"], len("Python and C++ engineer"))
+        self.assertTrue(payload["passed"])
+        self.assertEqual(payload["errors"], [])
+        self.assertEqual(
+            payload["text_layer_defects"],
+            {
+                "cid_tokens": {"count": 0, "excerpts": []},
+                "replacement_chars": {"count": 0, "excerpts": []},
+            },
+        )
+        self.assertEqual(
+            payload["keywords"],
+            {
+                "covered": ["Python"],
+                "missing": ["Rust"],
+                "total": 2,
+                "coverage_pct": 50.0,
+            },
+        )
+
+    @patch(
+        "tools.verify_pdf._extract_pypdf",
+        return_value=("Skills: (cid:42) Python\nSummary: \ufffd\n", 1),
+    )
+    def test_cli_json_fail_report_exits_one_and_preserves_keywords_and_defects(self, _pypdf):
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(
+                [
+                    str(self.pdf),
+                    "--pages",
+                    "2",
+                    "--check-text-layer",
+                    "--keyword",
+                    "Python",
+                    "--keyword",
+                    "Rust",
+                    "--json",
+                ]
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(err.getvalue(), "")
+        payload = json.loads(out.getvalue())
+        self.assertFalse(payload["passed"])
+        self.assertEqual(len(payload["errors"]), 2)
+        self.assertEqual(payload["text_layer_defects"]["cid_tokens"]["count"], 1)
+        self.assertEqual(payload["text_layer_defects"]["replacement_chars"]["count"], 1)
+        self.assertEqual(payload["keywords"]["covered"], ["Python"])
+        self.assertEqual(payload["keywords"]["missing"], ["Rust"])
+
+    def test_cli_json_reports_missing_pdf_and_refused_dump_target(self):
+        missing = Path(self.temp_dir.name) / "missing.pdf"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main([str(missing), "--json"])
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertFalse(payload["passed"])
+        self.assertIsNone(payload["extractor"])
+        self.assertIsNone(payload["pages"])
+        self.assertTrue(any("PDF does not exist" in e for e in payload["errors"]))
+
+        bad_dump = Path(self.temp_dir.name) / "outside" / "dump.txt"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main([str(self.pdf), "--dump-text", str(bad_dump), "--json"])
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertFalse(payload["passed"])
+        self.assertTrue(any("--dump-text" in e for e in payload["errors"]))
+        self.assertFalse(bad_dump.parent.exists())
+
+    def test_subprocess_cli_json_writes_utf8_under_legacy_cp1252_stdout(self):
+        driver = Path(self.temp_dir.name) / "drive_verify_pdf.py"
+        driver.write_text(
+            "import sys\n"
+            "from unittest.mock import patch\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from tools import verify_pdf as vp\n"
+            "with patch.object(vp, '_extract_pypdf', return_value=('Universit\u00e9 \u017babka Python', 1)):\n"
+            f"    sys.exit(vp.main([{str(self.pdf)!r}, '--keyword', 'Universit\u00e9', '--keyword', '\u017babka', '--json']))\n",
+            encoding="utf-8",
+        )
+        env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        proc = subprocess.run(
+            [sys.executable, str(driver)],
+            env=env,
+            capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        self.assertNotIn(b"UnicodeEncodeError", proc.stderr)
+        payload = json.loads(proc.stdout.decode("utf-8"))
+        self.assertTrue(payload["passed"])
+        self.assertEqual(payload["keywords"]["covered"], ["Universit\u00e9", "\u017babka"])
+
+    @unittest.skipUnless(
+        shutil.which("pdftotext") and shutil.which("pdfinfo"),
+        "requires Poppler pdftotext and pdfinfo",
+    )
+    def test_real_pdf_subprocess_detects_cid_defect_and_checks_keywords(self):
+        corrupted = Path(self.temp_dir.name) / "corrupted.pdf"
+        corrupted.write_bytes(
+            _make_minimal_pdf(["Skills: (cid:42) Python, C++, Google Cloud, NoSQL"])
+        )
+
+        # Without --check-text-layer, existing CLI behavior still exits 0.
+        baseline = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "verify_pdf.py"), str(corrupted)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(baseline.returncode, 0, baseline.stderr)
+
+        # With --check-text-layer, the CLI catches the real extracted (cid:42) token.
+        checked = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "verify_pdf.py"),
+                str(corrupted),
+                "--check-text-layer",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(checked.returncode, 1)
+        payload = json.loads(checked.stdout)
+        self.assertFalse(payload["passed"])
+        self.assertEqual(payload["text_layer_defects"]["cid_tokens"]["count"], 1)
+        self.assertIn("(cid:42)", payload["text_layer_defects"]["cid_tokens"]["excerpts"][0])
+
+        # Clean PDF passes --check-text-layer and reports boundary-safe keyword coverage.
+        clean = Path(self.temp_dir.name) / "clean.pdf"
+        clean.write_bytes(
+            _make_minimal_pdf(
+                [
+                    "Professional Experience 2020-2024",
+                    "Skills: Python, C++, Google Cloud, NoSQL, Node.js, CI/CD",
+                ]
+            )
+        )
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "verify_pdf.py"),
+                str(clean),
+                "--pages",
+                "1",
+                "--ascii-dates",
+                "--check-text-layer",
+                "--keyword",
+                "Python",
+                "--keyword",
+                "C++",
+                "--keyword",
+                "Node.js",
+                "--keyword",
+                "CI/CD",
+                "--keyword",
+                "Go",
+                "--keyword",
+                "SQL",
+                "--keyword",
+                "Rust",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["keywords"]["covered"], ["Python", "C++", "Node.js", "CI/CD"])
+        self.assertEqual(report["keywords"]["missing"], ["Go", "SQL", "Rust"])
+        self.assertEqual(report["keywords"]["total"], 7)
+        self.assertEqual(report["keywords"]["coverage_pct"], 57.1)
+
+
+class ApplyStep5dWiringTests(unittest.TestCase):
+    def test_step_5d_invokes_check_text_layer_and_documents_keyword_flag(self):
+        apply_text = (ROOT / ".claude" / "commands" / "apply.md").read_text(encoding="utf-8")
+        heading = "### 5d. ATS & keyword verification (CV)"
+        start = apply_text.index(heading) + len(heading)
+        rest = apply_text[start:]
+        end = re.search(r"^#{1,4} ", rest, re.MULTILINE)
+        step_5d = rest[: end.start()] if end else rest
+
+        self.assertIn(
+            "python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf "
+            "--ascii-dates --check-text-layer --dump-text cv/main_<company>_<role>.txt",
+            step_5d,
+        )
+        self.assertIn("--keyword", step_5d)
+        self.assertRegex(step_5d, r"python3 tools/verify_pdf\.py .*--keyword")
 
 
 if __name__ == "__main__":
