@@ -37,6 +37,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     name: Lint skills, commands, settings
@@ -69,6 +73,7 @@ jobs:
 
   python-tests:
     name: Python tool tests (Python ${{ matrix.python-version }})
+    needs: [lint, security-guards]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -92,6 +97,7 @@ jobs:
     # uses for its Bash tool on Windows, with stdout left at the Windows default
     # encoding, so a cp1252 crash shows up here the way it does for a user.
     name: Python tool tests (Windows, Python 3.14)
+    needs: [lint, security-guards]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -147,6 +153,7 @@ jobs:
     # README's Linux setup path is apt, so both ends of the moderncv range
     # users actually have stay compiled.
     name: Compile example CV and cover letter (${{ matrix.leg.name }})
+    needs: [lint, security-guards]
     runs-on: ubuntu-latest
     container: ${{ matrix.leg.container }}
     strategy:
@@ -211,11 +218,14 @@ jobs:
             --pages 2 \
             --ascii-dates \
             --contains '[your.email@example.com]' \
+            --contains 'linkedin.com/in/your-profile' \
+            --contains 'github.com/your-username' \
             --contains 'Professional Experience' \
             --contains 'Achievement'
           python3 tools/verify_pdf.py cover_letters/cover_example.pdf \
             --pages 1 \
             --contains 'your.email@example.com' \
+            --contains 'linkedin.com/in/yourprofile' \
             --contains 'Dear [Hiring Manager / Team]'
 
   discover-clis:
@@ -244,7 +254,7 @@ jobs:
 
   cli-checks:
     name: CLI checks ${{ matrix.tool }}
-    needs: discover-clis
+    needs: [discover-clis, lint, security-guards]
     if: needs.discover-clis.outputs.tools != '[]'
     runs-on: ubuntu-latest
     strategy:
@@ -256,7 +266,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - run: bun install
+      - run: bun install --ignore-scripts
         working-directory: .agents/skills/${{ matrix.tool }}/cli
       - run: bun run typecheck
         working-directory: .agents/skills/${{ matrix.tool }}/cli
@@ -274,19 +284,20 @@ jobs:
         working-directory: .agents/skills/${{ matrix.tool }}/cli
 
   cli-checks-result:
-    # always() plus the explicit result check: a required job skipped because
-    # a need failed counts as passing.
+    # !cancelled() plus the explicit result check: a required job skipped
+    # because a need failed counts as passing.
     name: CLI checks result
     needs: [discover-clis, cli-checks]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - env:
           DISCOVER: ${{ needs.discover-clis.result }}
           CHECKS: ${{ needs.cli-checks.result }}
+          TOOLS: ${{ needs.discover-clis.outputs.tools }}
         run: |
-          echo "discover-clis: $DISCOVER, cli-checks: $CHECKS"
-          [ "$DISCOVER" = success ] && { [ "$CHECKS" = success ] || [ "$CHECKS" = skipped ]; }
+          echo "discover-clis: $DISCOVER, cli-checks: $CHECKS, tools: $TOOLS"
+          [ "$DISCOVER" = success ] && { [ "$CHECKS" = success ] || { [ "$CHECKS" = skipped ] && [ "$TOOLS" = '[]' ]; }; }
 
   placeholder-integrity:
     name: Placeholder integrity (upstream template only)

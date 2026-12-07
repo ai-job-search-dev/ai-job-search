@@ -17,8 +17,8 @@ This moves the state-file traffic into code. Three subcommands:
                ranked/vetoed/expired/unreachable/gave_up rows Step 5's
                report is built from
 
-Selection and projection follow Step 1's existing rules exactly (status
-filter, tracker exclusion, focus filter, `--limit`/`--all`); the write-back
+Selection and projection follow Step 1's rules (status filter, tracker
+exclusion, focus filter, saved fit order, `--limit`/`--all`); the write-back
 follows Step 4's existing rules exactly (the `location` -> `location_verdict`
 legacy migration, the deadline null-is-not-a-correction rule, verbatim
 strengths/gaps persistence, idempotent skip of already-ranked entries); the
@@ -214,9 +214,13 @@ def cmd_candidates(args) -> int:
                 "portal": entry.get("portal"),
                 "deadline": entry.get("deadline"),
                 "posted_date": entry.get("posted_date"),
+                "employment_type": entry.get("employment_type"),
             }
         )
 
+    # Python's stable sort preserves saved order within each fit level.
+    fit_order = {"high": 0, "medium": 1, "low": 2}
+    selected.sort(key=lambda row: fit_order.get(str(seen[row["key"]].get("fit")), len(fit_order)))
     eligible = len(selected)
     if args.limit > 0:
         selected = selected[: args.limit]
@@ -485,6 +489,7 @@ def cmd_apply(args) -> int:
                 "language_note": entry.get("language_note"),
                 "deadline": entry.get("deadline"),
                 "posted_date": entry.get("posted_date"),
+                "employment_type": entry.get("employment_type"),
                 "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
                 "strengths": entry.get("strengths", []),
                 "gaps": entry.get("gaps", []),

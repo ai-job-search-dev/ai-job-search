@@ -65,9 +65,10 @@ Present as:
   own cover letters will be removed. The writing rules are preserved.
 
 - 04-job-evaluation.md — [has personalized criteria / already blank]
-  Your match areas, career goals, energizing/draining tasks, and life-situation
-  constraints will be restored to placeholders. The scoring framework (dimensions,
-  score bands, weights, Language Gate, Company Research Checklist) is preserved.
+  Your match areas, career goals, energizing/draining tasks, life-situation
+  constraints, and permit timing limits will be restored to placeholders. The
+  scoring framework (dimensions, score bands, weights, Eligibility and Language
+  Gates, Company Research Checklist) is preserved.
 
 - 05-cv-templates.md — [has profile statements or contact details / already blank]
   Profile statement templates will be cleared and the contact block in the LaTeX template restored to placeholders. LaTeX structure and tailoring guidelines are preserved.
@@ -85,6 +86,7 @@ Present as:
 The following files are NOT touched (they contain framework rules, not candidate data):
   - 08-application-forms.md
   - 09-web-research.md
+  - 10-echo-traps.md
 
 Outside the profile scope, still holding your personal data: CLAUDE.md and
 cv/main_example.tex. This scope covers skill files only.
@@ -159,6 +161,9 @@ Every skill file under `.claude/skills/job-application-assistant/` opens with a 
 
 ## Identity
 
+### Work authorization
+- **Work authorization:** [YOUR_WORK_AUTHORIZATION]
+
 ### Languages
 
 | Language | Level | Notes |
@@ -221,6 +226,9 @@ Every skill file under `.claude/skills/job-application-assistant/` opens with a 
 | `- **Security**:` | `[YOUR_FINANCIAL_SITUATION_CONTEXT]` |
 | `- **Flexibility**:` | `[YOUR_SCHEDULE_CONSTRAINTS]` |
 | `- **Professional development**:` | `[YOUR_GROWTH_PRIORITIES]` |
+| `- **Permit limits:**` (under `### Permit timing gate`) | `[YOUR_PERMIT_TIMING_LIMITS]` |
+
+Keep the `### Permit timing gate` heading and its paragraph: only the `Permit limits` value is candidate data. If an older `/setup` run added a free-form permit-timing block elsewhere under the Eligibility Gate, remove that block too.
 
 Also remove any `## Calibration from Past Applications` section, which `/setup` Path A writes from the user's own application outcomes.
 
@@ -234,9 +242,9 @@ Leave the rest of `04-job-evaluation.md` intact: the five scoring dimensions and
 <!-- SETUP: These are populated based on your background -->
 ```
 
-Then restore the contact block inside the file's LaTeX template to its placeholder tokens: `\name{[FIRST_NAME]}{[LAST_NAME]}`, `\address{[YOUR_ADDRESS]}{}{}`, `\phone[mobile]{[YOUR_PHONE]}`, `\email{[YOUR_EMAIL]}`, the `\extrainfo{...}` line's `[YOUR_LINKEDIN_URL]` and `[YOUR_GITHUB_URL]`, and `[YOUR_NAME]` in the `pdftitle`. Leave all other content in `05-cv-templates.md` intact.
+Then restore the contact block inside the file's LaTeX template to its placeholder tokens: `\name{[FIRST_NAME]}{[LAST_NAME]}`, `\address{[YOUR_ADDRESS]}{}{}`, `\phone[mobile]{[YOUR_PHONE]}`, `\email{[YOUR_EMAIL]}`, the `\extrainfo{...}` line becomes `\extrainfo{\urlstyle{same}\begin{tabular}[t]{@{}c@{}}\href{[YOUR_LINKEDIN_URL]}{\nolinkurl{[YOUR_LINKEDIN_URL]}}\\\href{[YOUR_GITHUB_URL]}{\nolinkurl{[YOUR_GITHUB_URL]}}\end{tabular}}` (both rows, even if `/setup` deleted one), and `[YOUR_NAME]` in the `pdftitle`. Leave all other content in `05-cv-templates.md` intact.
 
-**For `06-cover-letter-templates.md`**, restore the contact line and the signature inside the file's LaTeX template to their placeholder tokens: the `\namesection{}` line becomes `\namesection{}{\Huge{[YOUR_NAME]}}{  \href{mailto:[YOUR_EMAIL]}{[YOUR_EMAIL]} | [YOUR_PHONE] |  \urlstyle{same}\href{[YOUR_LINKEDIN_URL]}{LinkedIn}` and `\signature{...}` becomes `\signature{[YOUR_NAME]}`. Leave all other content in `06-cover-letter-templates.md` intact - the letter structure, opening patterns, and closing formulations are framework, not candidate data. If `/setup` Step 3.6 ever personalizes anything beyond these two lines, add it here too.
+**For `06-cover-letter-templates.md`**, restore the contact line and the signature inside the file's LaTeX template to their placeholder tokens: the `\namesection{}` line becomes `\namesection{}{\Huge{[YOUR_NAME]}}{  \href{mailto:[YOUR_EMAIL]}{[YOUR_EMAIL]} | [YOUR_PHONE] |  \urlstyle{same}\href{[YOUR_LINKEDIN_URL]}{\nolinkurl{[YOUR_LINKEDIN_URL]}}` and `\signature{...}` becomes `\signature{[YOUR_NAME]}`. Leave all other content in `06-cover-letter-templates.md` intact - the letter structure, opening patterns, and closing formulations are framework, not candidate data. If `/setup` Step 3.6 ever personalizes anything beyond these two lines, add it here too.
 
 **For `07-interview-prep.md`**, locate and remove:
 - The entire `## Ready-Made STAR Examples` section and all numbered STAR examples under it
