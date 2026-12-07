@@ -151,24 +151,139 @@ def norm(text) -> str:
     )
 
 
-def tracker_pairs(path: Path) -> set[tuple[str, str]]:
-    """company+role pairs already in the tracker - out of scope for ranking."""
+def tracker_rows(path: Path) -> list[dict]:
+    """Every tracker row, or none when there is no tracker yet."""
     if not path.is_file():
-        return set()
+        return []
     import csv
 
-    pairs = set()
     try:
         with path.open(encoding="utf-8-sig", newline="") as fh:
-            for row in csv.DictReader(fh):
-                company, role = norm(row.get("company")), norm(row.get("role"))
-                if company:
-                    pairs.add((company, role))
+            return list(csv.DictReader(fh))
     except UnicodeDecodeError:
         # A spreadsheet's plain "CSV" save writes the ANSI code page (cp1252 on
         # most Western installs), so any accented company name stops decoding.
         sys.exit(f"{path} is not UTF-8 text - re-save it as CSV UTF-8")
+
+
+def pairs_from_rows(rows: list[dict]) -> set[tuple[str, str]]:
+    """company+role pairs already in the tracker - out of scope for ranking."""
+    pairs = set()
+    for row in rows:
+        company, role = norm(row.get("company")), norm(row.get("role"))
+        if company:
+            pairs.add((company, role))
     return pairs
+
+
+def tracker_pairs(path: Path) -> set[tuple[str, str]]:
+    """company+role pairs already in the tracker (also used by scrape_state)."""
+    return pairs_from_rows(tracker_rows(path))
+
+
+# Legal-form words, compared after norm(): "A/S" is "as", "S.p.A." is "spa".
+LEGAL_FORMS = frozenset(
+    "ab ag aps as asa bv co corp corporation gmbh group holding holdings inc incorporated "
+    "kg limited llc llp ltd nv oy oyj plc pte pty pvt sa sarl sas se spa srl".split()
+)
+
+# A trailing country name, as a portal or tracker writes it: "Acme Denmark".
+# English names, then common local and short forms. Longest first, so "South
+# Korea" is stripped whole rather than as "Korea" with "South" left behind.
+COUNTRIES = sorted(
+    (
+        tuple(norm(word) for word in name.split())
+        for name in (
+            "Afghanistan, Albania, Algeria, Andorra, Angola, Antigua and Barbuda, Argentina, "
+            "Armenia, Australia, Austria, Azerbaijan, Bahamas, Bahrain, Bangladesh, Barbados, "
+            "Belarus, Belgium, Belize, Benin, Bhutan, Bolivia, Bosnia and Herzegovina, Botswana, "
+            "Brazil, Brunei, Bulgaria, Burkina Faso, Burundi, Cambodia, Cameroon, Canada, "
+            "Cape Verde, Central African Republic, Chad, Chile, China, Colombia, Comoros, Congo, "
+            "Costa Rica, Croatia, Cuba, Cyprus, Czech Republic, Czechia, Denmark, Djibouti, "
+            "Dominica, Dominican Republic, Ecuador, Egypt, El Salvador, Equatorial Guinea, "
+            "Eritrea, Estonia, Eswatini, Ethiopia, Fiji, Finland, France, Gabon, Gambia, Georgia, "
+            "Germany, Ghana, Greece, Grenada, Guatemala, Guinea, Guinea-Bissau, Guyana, Haiti, "
+            "Honduras, Hong Kong, Hungary, Iceland, India, Indonesia, Iran, Iraq, Ireland, Israel, "
+            "Italy, Ivory Coast, Jamaica, Japan, Jordan, Kazakhstan, Kenya, Kiribati, Korea, "
+            "Kosovo, Kuwait, Kyrgyzstan, Laos, Latvia, Lebanon, Lesotho, Liberia, Libya, "
+            "Liechtenstein, Lithuania, Luxembourg, Madagascar, Malawi, Malaysia, Maldives, Mali, "
+            "Malta, Marshall Islands, Mauritania, Mauritius, Mexico, Micronesia, Moldova, Monaco, "
+            "Mongolia, Montenegro, Morocco, Mozambique, Myanmar, Namibia, Nauru, Nepal, "
+            "Netherlands, New Zealand, Nicaragua, Niger, Nigeria, North Macedonia, Norway, Oman, "
+            "Pakistan, Palau, Palestine, Panama, Papua New Guinea, Paraguay, Peru, Philippines, "
+            "Poland, Portugal, Qatar, Romania, Russia, Rwanda, Saint Kitts and Nevis, "
+            "Saint Lucia, Saint Vincent and the Grenadines, Samoa, San Marino, "
+            "Sao Tome and Principe, Saudi Arabia, Senegal, Serbia, Seychelles, Sierra Leone, "
+            "Singapore, Slovakia, Slovenia, Solomon Islands, Somalia, South Africa, South Korea, "
+            "South Sudan, Spain, Sri Lanka, Sudan, Suriname, Sweden, Switzerland, Syria, Taiwan, "
+            "Tajikistan, Tanzania, Thailand, Timor-Leste, Togo, Tonga, Trinidad and Tobago, "
+            "Tunisia, Turkey, Turkiye, Turkmenistan, Tuvalu, Uganda, Ukraine, "
+            "United Arab Emirates, United Kingdom, United States, Uruguay, Uzbekistan, Vanuatu, "
+            "Vatican City, Venezuela, Vietnam, Yemen, Zambia, Zimbabwe, "
+            "Belgique, België, Danmark, Deutschland, Eesti, España, Italia, Magyarország, "
+            "Nederland, Norge, Österreich, Polska, Schweiz, Suisse, Suomi, Sverige, "
+            "KSA, UAE, UK, US, USA"
+        ).split(", ")
+    ),
+    key=len,
+    reverse=True,
+)
+
+
+def company_key(name) -> str:
+    """norm() of a company name without its trailing legal forms or country.
+
+    A portal writes "Acme" where the tracker holds "Acme A/S" or "Acme Denmark
+    GmbH". Only rank.md rule 8's marker matches on this: a false match adds a
+    marker, while the company+role exclusion hides jobs, so that keeps norm().
+    A name is never stripped to nothing ("Group" stays "group").
+    """
+    words = [word for word in map(norm, str(name or "").split()) if word]
+    while len(words) > 1:
+        if words[-1] in LEGAL_FORMS:
+            words.pop()
+            continue
+        country = next(
+            (c for c in COUNTRIES if len(words) > len(c) and tuple(words[-len(c):]) == c), None
+        )
+        if not country:
+            break
+        del words[-len(country):]
+    return "".join(words)
+
+
+def latest_by_company(rows: list[dict]) -> dict[str, dict]:
+    """The most recent tracker row per company_key, whatever its status.
+
+    The exclusion above only matches the exact role, so the same company's
+    next posting used to rank with no trace of an earlier application - a
+    rejection that may carry a re-application cool-down, or one still open.
+    This is a signal for rank.md rule 8, never a veto. `company` is the
+    tracker's own spelling, so a loose match can be judged by eye. Status
+    spaces become underscores, folding the legacy `no response` and `offer
+    declined` spellings into the canonical ones. An unparseable date is kept
+    as null, never guessed (rule 6's defensive-parse rule), and sorts behind
+    any real date; on a tie the later tracker row wins.
+    """
+    latest: dict[str, tuple[date, dict]] = {}
+    for row in rows:
+        key = company_key(row.get("company"))
+        if not key:
+            continue
+        when = parse_iso(row.get("date"))
+        sort_key = when or date.min
+        if key in latest and sort_key < latest[key][0]:
+            continue
+        latest[key] = (
+            sort_key,
+            {
+                "company": str(row.get("company")).strip(),
+                "status": "_".join(str(row.get("status") or "").casefold().split()) or None,
+                "role": str(row.get("role") or "").strip() or None,
+                "date": when.isoformat() if when else None,
+            },
+        )
+    return {key: outcome for key, (_, outcome) in latest.items()}
 
 
 def entry_location_verdict(entry: dict) -> str | None:
@@ -184,7 +299,9 @@ def entry_location_verdict(entry: dict) -> str | None:
 
 def cmd_candidates(args) -> int:
     _, seen = load_state(args.state)
-    excluded = tracker_pairs(args.tracker)
+    rows = tracker_rows(args.tracker)
+    excluded = pairs_from_rows(rows)
+    prior_by_company = latest_by_company(rows)
 
     selected, skipped_tracker = [], 0
     for key, entry in seen.items():
@@ -205,18 +322,21 @@ def cmd_candidates(args) -> int:
             ).lower()
             if args.focus.lower() not in haystack:
                 continue
-        selected.append(
-            {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "url": entry.get("url"),
-                "portal": entry.get("portal"),
-                "deadline": entry.get("deadline"),
-                "posted_date": entry.get("posted_date"),
-                "employment_type": entry.get("employment_type"),
-            }
-        )
+        row = {
+            "key": key,
+            "title": entry.get("title"),
+            "company": entry.get("company"),
+            "url": entry.get("url"),
+            "portal": entry.get("portal"),
+            "deadline": entry.get("deadline"),
+            "posted_date": entry.get("posted_date"),
+            "employment_type": entry.get("employment_type"),
+        }
+        # Only on a match, so the projection stays compact for everyone else.
+        prior = prior_by_company.get(company_key(entry.get("company")))
+        if prior:
+            row["prior_outcome"] = prior
+        selected.append(row)
 
     # Python's stable sort preserves saved order within each fit level.
     fit_order = {"high": 0, "medium": 1, "low": 2}
