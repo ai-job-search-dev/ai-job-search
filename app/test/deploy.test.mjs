@@ -42,6 +42,8 @@ function harness({ destroys = [], state = "", teamDomain = "team.cloudflareacces
 const base = (h, extra = {}) => ({ env, log: () => {}, exec: h.exec, writeFile: h.writeFile, removeFile: h.removeFile, readTemplate: () => template, fetchFn: fetcher(), hasSite: () => true, planFresh: () => true, ...extra });
 const tofuCmds = (h) => h.cmds.filter((c) => c.line.startsWith("tofu"));
 const t0 = (h) => tofuCmds(h).at(-1).env;
+// Command lines and file paths use the platform separator; compare them as POSIX paths.
+const posix = (p) => String(p).replace(/\\/g, "/");
 
 test("environment is validated", () => {
   assert.throws(() => checkEnv({}), /Missing environment variables/);
@@ -74,17 +76,17 @@ test("plan mode: existing bucket and team, only init/validate/plan", async () =>
 test("missing state bucket: the bootstrap stack creates it with local state, then moves that state into it", async () => {
   const h = harness();
   await run(base(h, { fetchFn: fetcher({ bucket: false }) }));
-  const boot = h.cmds.filter((c) => c.line.includes("/infra/bootstrap "));
-  assert.deepEqual(boot.map((c) => c.line.split("/infra/bootstrap ")[1]), [
+  const boot = h.cmds.filter((c) => posix(c.line).includes("/infra/bootstrap "));
+  assert.deepEqual(boot.map((c) => posix(c.line).split("/infra/bootstrap ")[1]), [
     "init -input=false -reconfigure", "apply -input=false -auto-approve",
     `init -input=false -migrate-state -force-copy -backend-config=bucket=${STATE_BUCKET}`]);
   assert.equal(boot[1].env.TF_VAR_account_id, "acct");
   assert.equal(boot[1].env.AWS_ACCESS_KEY_ID, "token-id-1");
-  const override = Object.entries(h.files).find(([p]) => p.endsWith("bootstrap/backend_override.tf"));
+  const override = Object.entries(h.files).find(([p]) => posix(p).endsWith("bootstrap/backend_override.tf"));
   assert.match(override[1], /backend "local"/);
-  assert.deepEqual(h.removed.map((p) => p.split("/").slice(-2).join("/")), ["bootstrap/backend_override.tf", "bootstrap/bootstrap.tfstate"]);
+  assert.deepEqual(h.removed.map((p) => posix(p).split("/").slice(-2).join("/")), ["bootstrap/backend_override.tf", "bootstrap/bootstrap.tfstate"]);
   assert.ok(!h.cmds.some((c) => /wrangler r2/.test(c.line)), "wrangler no longer touches the bucket");
-  const main = tofuCmds(h).find((c) => !c.line.includes("/bootstrap") && c.line.includes(" init "));
+  const main = tofuCmds(h).find((c) => !posix(c.line).includes("/bootstrap") && c.line.includes(" init "));
   assert.ok(main.line.includes(`-backend-config=bucket=${STATE_BUCKET}`));
 });
 
@@ -154,10 +156,14 @@ test("fails loudly if the site is served without Access", async () => {
   await assert.rejects(run(base(h, { apply: true, fetchFn: fetcher({ siteStatus: 200 }) })), /SECURITY/);
 });
 
-test("wrangler.toml has a compatibility date and serves the static site folder", () => {
+test("wrangler.toml runs the Worker first for the API and serves the static site folder otherwise", () => {
   assert.match(compatibilityDate(template), /^\d{4}-\d{2}-\d{2}$/);
-  assert.match(template, /directory = "\.\.\/site"/);
-  assert.doesNotMatch(template, /d1_databases|migrations_dir|main\s*=/);
+  assert.equal(compatibilityDate(template), "2026-11-01");
+  assert.match(template, /main = "src\/worker\.mjs"/);
+  assert.match(template, /directory = "web"/);
+  assert.match(template, /binding = "ASSETS"/);
+  assert.match(template, /run_worker_first = \["\/api\/\*"\]/);
+  assert.doesNotMatch(template, /d1_databases|migrations_dir/);
 });
 
 const quiet = () => {};
