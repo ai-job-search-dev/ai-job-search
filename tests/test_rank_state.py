@@ -77,10 +77,20 @@ class Candidates(RankStateCase):
         self.assertEqual([row["key"] for row in out["selected"]], ["a"])
         self.assertEqual(
             set(out["selected"][0]),
-            {"key", "title", "company", "url", "portal", "deadline", "posted_date"},
+            {"key", "title", "company", "url", "portal", "deadline", "posted_date", "employment_type"},
             "the projection is the point: strengths/gaps and every other stored field "
             "stay on disk rather than entering the conversation",
         )
+
+    def test_employment_type_is_projected_with_null_for_entries_without_one(self):
+        # /scrape stores the posting's employment_type (#619) and rank.md Step 5
+        # shows it on the shortlist line "because /scrape already stored the
+        # value" - but Step 1 forbids reading seen_jobs.json, so the only way the
+        # value reaches the report is through this projection. An entry that
+        # predates the field, or stored null, is emitted as null, not dropped.
+        self.write_state({"a": entry(employment_type="contract"), "b": entry(title="Other", employment_type=None), "c": entry(title="Older")})
+        out = self.run_tool("candidates", "--tracker", str(self.tmp / "none.csv"))
+        self.assertEqual([row["employment_type"] for row in out["selected"]], ["contract", None, None])
 
     def test_limit_defers_the_rest_and_reports_the_count(self):
         self.write_state({f"k{i}": entry(title=f"Role {i}") for i in range(25)})
@@ -99,6 +109,30 @@ class Candidates(RankStateCase):
         out = self.run_tool("candidates", "--limit", "0", "--tracker", str(self.tmp / "none.csv"))
         self.assertEqual(len(out["selected"]), 15)
         self.assertEqual(out["deferred"], 0)
+
+    def test_saved_fit_orders_eligible_candidates_before_limit(self):
+        self.write_state(
+            {
+                "medium": entry(fit="medium"),
+                "missing": entry(),
+                "low": entry(fit="low"),
+                "high-first": entry(fit="high"),
+                "unknown": entry(fit="unrated"),
+                "high-second": entry(fit="high"),
+                "malformed": entry(fit=["high"]),
+            }
+        )
+        tracker = str(self.tmp / "none.csv")
+        out = self.run_tool("candidates", "--limit", "1", "--tracker", tracker)
+        self.assertEqual([row["key"] for row in out["selected"]], ["high-first"])
+        self.assertEqual(out["eligible"], 7)
+        self.assertEqual(out["deferred"], 6)
+
+        out = self.run_tool("candidates", "--limit", "0", "--tracker", tracker)
+        self.assertEqual(
+            [row["key"] for row in out["selected"]],
+            ["high-first", "high-second", "medium", "low", "missing", "unknown", "malformed"],
+        )
 
     def test_tracker_pairs_are_excluded(self):
         self.write_state({"a": entry(company="Acme", title="SOC Analyst"), "b": entry(company="Other")})
@@ -172,6 +206,110 @@ class Candidates(RankStateCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("is not UTF-8 text - re-save it as CSV UTF-8", proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
+
+    # The tracker header /apply Step 6b writes and /outcome updates in place.
+    TRACKER_HEADER = (
+        "date,company,sector,role,role_type,channel,status,contact_person,fit_rating,"
+        "notes,cv_file,cover_letter_file,source,deadline\n"
+    )
+
+    def write_tracker(self, *rows):
+        tracker = self.tmp / "tracker.csv"
+        lines = [
+            f"{d},{company},Fintech,{role},Strategy & Operations,portal,{status},,80,,,,https://example.com/{i},\n"
+            for i, (d, company, role, status) in enumerate(rows)
+        ]
+        tracker.write_text(self.TRACKER_HEADER + "".join(lines), encoding="utf-8")
+        return tracker
+
+    def test_a_rejection_flags_the_same_companys_other_roles(self):
+        # /outcome recorded a rejection for one role; /scrape then found another
+        # role at the same company. It is still ranked, but carries the outcome.
+        self.write_state(
+            {
+                "crypto": entry(company="Acme", title="Strategy & Operations Manager - Crypto"),
+                "other": entry(company="Other Co", title="Strategy & Operations Manager"),
+            }
+        )
+        tracker = self.write_tracker(("2026-08-01", "ACME", "Strategy & Operations Manager", "rejected"))
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        rows = {row["key"]: row for row in out["selected"]}
+        self.assertEqual(set(rows), {"crypto", "other"}, "a prior application is a signal, never a veto")
+        self.assertEqual(
+            rows["crypto"]["prior_outcome"],
+            {"company": "ACME", "status": "rejected", "role": "Strategy & Operations Manager", "date": "2026-08-01"},
+        )
+        self.assertNotIn("prior_outcome", rows["other"], "only a company already in the tracker is flagged")
+        self.assertEqual(out["excluded_by_tracker"], 0)
+
+    def test_an_open_application_flags_too_and_its_exact_role_stays_excluded(self):
+        self.write_state(
+            {
+                "same": entry(company="Acme", title="SOC Analyst"),
+                "next": entry(company="Acme", title="SOC Lead"),
+            }
+        )
+        tracker = self.write_tracker(("2026-08-02", "Acme", "SOC Analyst", "applied"))
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        self.assertEqual([row["key"] for row in out["selected"]], ["next"], "the exact role is still excluded")
+        self.assertEqual(
+            out["selected"][0]["prior_outcome"],
+            {"company": "Acme", "status": "applied", "role": "SOC Analyst", "date": "2026-08-02"},
+        )
+
+    def test_a_legal_form_or_country_suffix_still_matches_but_never_loosens_the_exclusion(self):
+        self.write_state(
+            {
+                "suffix": entry(company="Acme", title="SOC Lead"),
+                "country": entry(company="Beta Denmark ApS", title="SOC Lead"),
+                "two_word_country": entry(company="Gamma South Korea", title="SOC Lead"),
+                "same_role": entry(company="Acme", title="SOC Analyst"),
+                "unrelated": entry(company="Acmecorp", title="SOC Lead"),
+            }
+        )
+        tracker = self.write_tracker(
+            ("2026-08-01", "Acme A/S", "SOC Analyst", "rejected"),
+            ("2026-08-02", "Beta", "SOC Analyst", "interview"),
+            ("2026-08-03", "Gamma", "SOC Analyst", "applied"),
+        )
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        rows = {row["key"]: row for row in out["selected"]}
+        self.assertEqual(
+            set(rows),
+            {"suffix", "country", "two_word_country", "same_role", "unrelated"},
+            "Acme vs Acme A/S is not an exact company+role match, so the exclusion keeps it",
+        )
+        self.assertEqual(rows["suffix"]["prior_outcome"]["company"], "Acme A/S")
+        self.assertEqual(rows["same_role"]["prior_outcome"]["company"], "Acme A/S")
+        self.assertEqual(rows["country"]["prior_outcome"]["company"], "Beta")
+        self.assertEqual(
+            rows["two_word_country"]["prior_outcome"]["company"],
+            "Gamma",
+            "the longest country name is stripped, not just its last word",
+        )
+        self.assertNotIn("prior_outcome", rows["unrelated"], "only whole trailing words are stripped")
+
+    def test_the_latest_row_wins_whatever_its_status_and_a_bad_date_is_never_guessed(self):
+        self.write_state({"a": entry(company="Acme", title="Program Manager")})
+        tracker = self.write_tracker(
+            ("2026-05-01", "Acme", "SOC Analyst", "rejected"),
+            ("2026-07-15", "Acme", "Security Engineer", "no response"),
+            ("ASAP", "Acme", "Analyst", "rejected"),
+        )
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        self.assertEqual(
+            out["selected"][0]["prior_outcome"],
+            {"company": "Acme", "status": "no_response", "role": "Security Engineer", "date": "2026-07-15"},
+            "the legacy space spelling is read as the canonical status",
+        )
+
+        self.write_tracker(("ASAP", "Acme", "Analyst", "Rejected"))
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        self.assertEqual(
+            out["selected"][0]["prior_outcome"],
+            {"company": "Acme", "status": "rejected", "role": "Analyst", "date": None},
+            "a date that is not YYYY-MM-DD is reported as unknown, never inferred",
+        )
 
     def test_focus_filters_on_title_company_and_stored_fit_notes(self):
         self.write_state(
@@ -448,6 +586,14 @@ class Apply(RankStateCase):
         self.assertEqual(stored["gaps"], ["g1"])
         self.assertEqual(stored["deadline"], "2026-09-05")
         self.assertTrue(out["ranked"][0]["urgent"], "a deadline inside 7 days carries the urgency marker")
+
+    def test_employment_type_is_echoed_in_the_ranked_row(self):
+        # Step 5 is written from apply's rows without re-reading state, so the
+        # stored employment_type has to ride along like posted_date does.
+        self.write_state({"a": entry(employment_type="contract"), "b": entry(title="Other")})
+        out = self.run_tool("apply", "--results", self.results([self._scored(), self._scored(key="b")]))
+        self.assertEqual({row["key"]: row["employment_type"] for row in out["ranked"]}, {"a": "contract", "b": None})
+        self.assertEqual(self.read_state()["a"]["employment_type"], "contract", "apply never rewrites the scraper's field")
 
     def test_expired_status_is_written_through(self):
         self.write_state({"a": entry()})

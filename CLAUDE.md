@@ -32,6 +32,14 @@ This repo is a job application workspace. Claude acts as a career advisor and ap
 - **Status:** [YOUR_EMPLOYMENT_STATUS]
 - **LinkedIn headline:** "[YOUR_LINKEDIN_HEADLINE]"
 
+### Work authorization
+<!-- One entry per country you apply in, always naming the country, entries separated by "; ".
+"Denmark: citizen, no sponsorship needed" skips the Eligibility Gate for postings in Denmark only.
+Otherwise give your permit and your answer to "Will you now or in the future require visa sponsorship?",
+for example "United Kingdom: Graduate visa until 2027-06, requires sponsorship". Read by the Eligibility
+Gate in 04-job-evaluation.md; /setup asks. -->
+- **Work authorization:** [YOUR_WORK_AUTHORIZATION]
+
 ### Education
 <!-- List your degrees, most recent first -->
 - **[DEGREE_LEVEL] in [FIELD]** ([YEAR_START]-[YEAR_END]) - [INSTITUTION]
@@ -143,6 +151,6 @@ Both documents MUST be compiled and visually inspected via the Read tool on the 
 ### ATS & keyword verification (CV)
 ATS parsers read the PDF's embedded text layer, not the rendered page. Extract it with `python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --dump-text cv/main_<company>_<role>.txt` (pypdf, then `pdftotext -layout -enc UTF-8`) and verify what a parser sees. If both extractors are missing, skip the parseability items with a warning and check keyword coverage from the visual PDF read instead.
 - [ ] CV text layer extracts cleanly - no `(cid:*)` markers, `�` replacement characters, or text visible in the PDF but absent from the extraction
-- [ ] Email and phone appear as **literal text** in the extraction (icon-glyph noise like `MOBILE-ALT`/`Envelope` is harmless, but a contact detail carried only by an icon or hyperlink is invisible to ATS)
+- [ ] Email, phone, and the LinkedIn and GitHub URLs where the CV lists them, appear as **literal text** in the extraction (icon-glyph noise like `MOBILE-ALT`/`Envelope` is harmless, but a contact detail carried only by an icon or hyperlink is invisible to ATS)
 - [ ] Reading order of the extracted text matches the visual order (single-column stock template is safe; multi-column custom templates are where this breaks)
 - [ ] Posting keywords covered or honestly absent - synonym-only matches tightened to the posting's exact term where truthfully applicable (hard keywords only, per `10-echo-traps.md`), keywords the profile genuinely supports added to experience bullets, genuine gaps left visible and **never stuffed**
