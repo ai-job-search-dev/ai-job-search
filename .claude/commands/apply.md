@@ -325,6 +325,14 @@ The command prints `extractor: pypdf` or `extractor: pdftotext`. Record that nam
 cd cv && pdftotext -layout -enc UTF-8 main_<company>_<role>.pdf main_<company>_<role>.txt
 ```
 
+That path skips the script's `--check-text-layer` and `--ascii-dates` scans, so run the text-layer scan by hand on the `.txt`. Any output line is a defect to fix, the same as a `--check-text-layer` failure:
+
+```bash
+grep -nE '\(cid:[0-9]+\)|�' cv/main_<company>_<role>.txt
+```
+
+Then read every date range in the `.txt` for an en-dash or other non-ASCII dash next to a year, in place of `--ascii-dates`.
+
 **2. Parseability checks** on the extracted text:
 
 - [ ] **Text extracted at all**, with no garbage runs: `--check-text-layer` above exited 0 (no `(cid:NNN)` markers, no `�` replacement characters), and no stretches of missing text that are visible in the PDF

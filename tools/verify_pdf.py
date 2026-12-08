@@ -339,14 +339,8 @@ def check_keyword_coverage(normalized_text, keywords):
     haystack = normalize_text(normalized_text).casefold()
     covered = []
     missing = []
-    seen = set()
 
-    for raw in keywords:
-        display = " ".join(str(raw).split())
-        folded = normalize_text(display).casefold()
-        if not folded or folded in seen:
-            continue
-        seen.add(folded)
+    for display, folded in _dedupe_keywords(keywords):
         pattern = _keyword_pattern(folded)
         if pattern.search(haystack):
             covered.append(display)
@@ -358,8 +352,37 @@ def check_keyword_coverage(normalized_text, keywords):
     return {
         "covered": covered,
         "missing": missing,
+        "unchecked": [],
         "total": total,
         "coverage_pct": coverage_pct,
+    }
+
+
+def _dedupe_keywords(keywords):
+    """Yield (display, folded) pairs, skipping blanks and case/fold duplicates."""
+    seen = set()
+    for raw in keywords:
+        display = " ".join(str(raw).split())
+        folded = normalize_text(display).casefold()
+        if not folded or folded in seen:
+            continue
+        seen.add(folded)
+        yield display, folded
+
+
+def _unchecked_keyword_report(keywords):
+    """Keyword report for runs that never reached a text layer.
+
+    The requested terms stay visible under `unchecked` so a failed run is not
+    mistaken for a request with no keywords.
+    """
+    unchecked = [display for display, _ in _dedupe_keywords(keywords)]
+    return {
+        "covered": [],
+        "missing": [],
+        "unchecked": unchecked,
+        "total": len(unchecked),
+        "coverage_pct": None,
     }
 
 
@@ -376,7 +399,7 @@ def format_keyword_summary(coverage):
     )
 
 
-def _empty_report(pdf_path, errors=()):
+def _empty_report(pdf_path, errors=(), keywords=()):
     return {
         "pdf": str(pdf_path),
         "extractor": None,
@@ -388,12 +411,7 @@ def _empty_report(pdf_path, errors=()):
             "cid_tokens": {"count": 0, "excerpts": []},
             "replacement_chars": {"count": 0, "excerpts": []},
         },
-        "keywords": {
-            "covered": [],
-            "missing": [],
-            "total": 0,
-            "coverage_pct": None,
-        },
+        "keywords": _unchecked_keyword_report(keywords),
     }
 
 
@@ -445,12 +463,12 @@ def _evaluate_pdf(
 ):
     pdf_path = Path(pdf_path)
     if not pdf_path.is_file():
-        return _empty_report(pdf_path, [f"PDF does not exist: {pdf_path}"]), None
+        return _empty_report(pdf_path, [f"PDF does not exist: {pdf_path}"], keywords), None
 
     try:
         extracted_text, actual_pages, extractor = extract_text_layer(pdf_path)
     except VerificationError as exc:
-        return _empty_report(pdf_path, [str(exc)]), None
+        return _empty_report(pdf_path, [str(exc)], keywords), None
 
     normalized = normalize_text(extracted_text)
     defects = find_text_layer_defects(extracted_text)
@@ -635,7 +653,7 @@ def main(argv=None):
             if args.json:
                 print(
                     json.dumps(
-                        _empty_report(args.pdf, [message]),
+                        _empty_report(args.pdf, [message], args.keyword),
                         indent=2,
                         ensure_ascii=False,
                     )

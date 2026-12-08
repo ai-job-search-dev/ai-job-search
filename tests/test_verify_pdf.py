@@ -578,7 +578,7 @@ class KeywordCoverageTests(unittest.TestCase):
         result = check_keyword_coverage("Python SQL", [])
         self.assertEqual(
             result,
-            {"covered": [], "missing": [], "total": 0, "coverage_pct": None},
+            {"covered": [], "missing": [], "unchecked": [], "total": 0, "coverage_pct": None},
         )
         self.assertEqual(format_keyword_summary(result), "Keywords: 0/0")
 
@@ -710,6 +710,7 @@ class VerifyPdfNewChecksAndCliTests(unittest.TestCase):
             {
                 "covered": ["Python"],
                 "missing": ["Rust"],
+                "unchecked": [],
                 "total": 2,
                 "coverage_pct": 50.0,
             },
@@ -767,6 +768,62 @@ class VerifyPdfNewChecksAndCliTests(unittest.TestCase):
         self.assertFalse(payload["passed"])
         self.assertTrue(any("--dump-text" in e for e in payload["errors"]))
         self.assertFalse(bad_dump.parent.exists())
+
+    def test_cli_json_keeps_requested_keywords_when_no_text_layer_was_read(self):
+        expected = {
+            "covered": [],
+            "missing": [],
+            "unchecked": ["Python", "C++"],
+            "total": 2,
+            "coverage_pct": None,
+        }
+        keyword_args = ["--keyword", "Python", "--keyword", "C++", "--keyword", "python"]
+
+        missing = Path(self.temp_dir.name) / "missing.pdf"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main([str(missing), *keyword_args, "--json"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out.getvalue())["keywords"], expected)
+
+        bad_dump = Path(self.temp_dir.name) / "outside" / "dump.txt"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main([str(self.pdf), "--dump-text", str(bad_dump), *keyword_args, "--json"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out.getvalue())["keywords"], expected)
+
+        out = io.StringIO()
+        with patch("tools.verify_pdf._extract_pypdf", return_value=None), patch(
+            "tools.verify_pdf.run_tool", side_effect=VerificationError("pdftotext not found")
+        ), redirect_stdout(out):
+            code = main([str(self.pdf), *keyword_args, "--json"])
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertIn("pdftotext not found", payload["errors"][0])
+        self.assertEqual(payload["keywords"], expected)
+
+    @patch(
+        "tools.verify_pdf._extract_pypdf",
+        return_value=("Skills: (cid:42) Python\nSummary: \ufffd\n", 1),
+    )
+    def test_cli_plain_output_forwards_check_text_layer(self, _pypdf):
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([str(self.pdf)])
+        self.assertEqual(code, 0, "without the flag the defects are not checked")
+
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([str(self.pdf), "--check-text-layer"])
+        self.assertEqual(code, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertRegex(
+            err.getvalue(),
+            r"1 \(cid:NNN\) token\(s\).*1 U\+FFFD replacement character\(s\)",
+        )
 
     def test_subprocess_cli_json_writes_utf8_under_legacy_cp1252_stdout(self):
         driver = Path(self.temp_dir.name) / "drive_verify_pdf.py"
