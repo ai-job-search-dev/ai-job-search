@@ -1,0 +1,12 @@
+#!/bin/sh
+# Publish changed documents to the records API after each commit.
+# Enabled with: python tools/pii_guard.py --install-hooks  (sets core.hooksPath)
+# Never blocks a commit: every failure is a warning.
+[ -z "${RECORDS_URL:-}" ] && exit 0
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -f "$root/tools/records.py" ] || exit 0
+py=$(command -v python3 || command -v python) || exit 0
+if ! "$py" "$root/tools/records.py" publish --changed; then
+  echo "records: publish failed (the commit was kept); run tools/records.py publish --changed to retry" >&2
+fi
+exit 0
