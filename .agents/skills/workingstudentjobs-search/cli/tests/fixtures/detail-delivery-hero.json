@@ -1,0 +1,95 @@
+{
+ "data": {
+  "id": "025cd45b-8f50-4fed-a7d3-a1d455e0f09b",
+  "slug": "delivery-hero-data-labeler-spanish-speaker-global-discovery-ce2aee8a",
+  "title": "Data Labeler (Spanish Speaker) - (Global Discovery, Consumer)",
+  "url": "https://www.workingstudentjobs.de/jobs/delivery-hero-data-labeler-spanish-speaker-global-discovery-ce2aee8a?ref=ai-job-search",
+  "apply_url": "https://www.workingstudentjobs.de/apply/025cd45b-8f50-4fed-a7d3-a1d455e0f09b?ref=ai-job-search",
+  "company": {
+   "name": "Delivery Hero",
+   "slug": "delivery-hero",
+   "url": "https://www.workingstudentjobs.de/jobs/at/delivery-hero?ref=ai-job-search",
+   "logo_url": "https://assets.workingstudentjobs.de/company-logos/delivery-hero.png",
+   "website_domain": "deliveryhero.com"
+  },
+  "location": {
+   "city": "Berlin",
+   "city_slug": "berlin",
+   "state": "Berlin",
+   "state_code": "BE",
+   "country_code": "DE",
+   "postal_code": null,
+   "latitude": 52.52437,
+   "longitude": 13.41053
+  },
+  "types": [
+   "internship"
+  ],
+  "field": "tech",
+  "sub_field": "ai-ml",
+  "working_mode": "hybrid",
+  "salary": null,
+  "skills": [
+   "Data Annotation",
+   "Data Labeling",
+   "Machine Learning",
+   "Spanish"
+  ],
+  "languages": {
+   "german": "not_required",
+   "english": "required"
+  },
+  "sponsored": false,
+  "details": {
+   "study_fields": [
+    "business",
+    "engineering"
+   ],
+   "study_fields_or_comparable": true,
+   "study_levels": [
+    "bachelor",
+    "master"
+   ],
+   "min_semester": null,
+   "enrolment": "not_required",
+   "german_level": null,
+   "english_level": {
+    "level": "fluent",
+    "cefr": null
+   },
+   "other_languages": [
+    "Spanish"
+   ],
+   "hours_per_week": {
+    "min": 20,
+    "max": 20
+   },
+   "start": {
+    "asap": false,
+    "date": null
+   },
+   "duration_months": {
+    "min": 6,
+    "max": 6
+   },
+   "internship_type": null,
+   "remote_days_max": null,
+   "benefits": [
+    "mobility_ticket",
+    "fitness",
+    "meals",
+    "training",
+    "vacation_days"
+   ],
+   "cover_letter": null,
+   "transcripts": null,
+   "prior_experience": null
+  },
+  "posted_at": "2026-12-08T18:44:36.520Z",
+  "first_seen_at": "2026-12-08T19:17:00.983Z",
+  "expires_at": null
+ },
+ "meta": {
+  "api_version": "1.0"
+ }
+}

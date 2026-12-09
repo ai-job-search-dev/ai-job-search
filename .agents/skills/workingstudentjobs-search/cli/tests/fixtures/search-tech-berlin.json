@@ -1,0 +1,371 @@
+{
+ "data": [
+  {
+   "id": "025cd45b-8f50-4fed-a7d3-a1d455e0f09b",
+   "slug": "delivery-hero-data-labeler-spanish-speaker-global-discovery-ce2aee8a",
+   "title": "Data Labeler (Spanish Speaker) - (Global Discovery, Consumer)",
+   "url": "https://www.workingstudentjobs.de/jobs/delivery-hero-data-labeler-spanish-speaker-global-discovery-ce2aee8a?ref=ai-job-search",
+   "apply_url": "https://www.workingstudentjobs.de/apply/025cd45b-8f50-4fed-a7d3-a1d455e0f09b?ref=ai-job-search",
+   "company": {
+    "name": "Delivery Hero",
+    "slug": "delivery-hero",
+    "url": "https://www.workingstudentjobs.de/jobs/at/delivery-hero?ref=ai-job-search",
+    "logo_url": "https://assets.workingstudentjobs.de/company-logos/delivery-hero.png",
+    "website_domain": "deliveryhero.com"
+   },
+   "location": {
+    "city": "Berlin",
+    "city_slug": "berlin",
+    "state": "Berlin",
+    "state_code": "BE",
+    "country_code": "DE",
+    "postal_code": null,
+    "latitude": 52.52437,
+    "longitude": 13.41053
+   },
+   "types": [
+    "internship"
+   ],
+   "field": "tech",
+   "sub_field": "ai-ml",
+   "working_mode": "hybrid",
+   "salary": null,
+   "skills": [
+    "Data Annotation",
+    "Data Labeling",
+    "Machine Learning",
+    "Spanish"
+   ],
+   "languages": {
+    "german": "not_required",
+    "english": "required"
+   },
+   "sponsored": false,
+   "details": {
+    "study_fields": [
+     "business",
+     "engineering"
+    ],
+    "study_fields_or_comparable": true,
+    "study_levels": [
+     "bachelor",
+     "master"
+    ],
+    "min_semester": null,
+    "enrolment": "not_required",
+    "german_level": null,
+    "english_level": {
+     "level": "fluent",
+     "cefr": null
+    },
+    "other_languages": [
+     "Spanish"
+    ],
+    "hours_per_week": {
+     "min": 20,
+     "max": 20
+    },
+    "start": {
+     "asap": false,
+     "date": null
+    },
+    "duration_months": {
+     "min": 6,
+     "max": 6
+    },
+    "internship_type": null,
+    "remote_days_max": null,
+    "benefits": [
+     "mobility_ticket",
+     "fitness",
+     "meals",
+     "training",
+     "vacation_days"
+    ],
+    "cover_letter": null,
+    "transcripts": null,
+    "prior_experience": null
+   },
+   "posted_at": "2026-12-08T18:44:36.520Z",
+   "first_seen_at": "2026-12-08T19:17:00.983Z",
+   "expires_at": null
+  },
+  {
+   "id": "28aa94ad-8b58-4681-8803-e1782a464618",
+   "slug": "solarize-werkstudent-isms-compliance-m-w-d-58452c32",
+   "title": "Werkstudent ISMS & Compliance (m/w/d)",
+   "url": "https://www.workingstudentjobs.de/jobs/solarize-werkstudent-isms-compliance-m-w-d-58452c32?ref=ai-job-search",
+   "apply_url": "https://www.workingstudentjobs.de/apply/28aa94ad-8b58-4681-8803-e1782a464618?ref=ai-job-search",
+   "company": {
+    "name": "Solarize",
+    "slug": "solarize",
+    "url": "https://www.workingstudentjobs.de/jobs/at/solarize?ref=ai-job-search",
+    "logo_url": "https://assets.workingstudentjobs.de/company-logos/solarize.jpg",
+    "website_domain": null
+   },
+   "location": {
+    "city": "Berlin",
+    "city_slug": "berlin",
+    "state": "Berlin",
+    "state_code": "BE",
+    "country_code": "DE",
+    "postal_code": null,
+    "latitude": 52.52437,
+    "longitude": 13.41053
+   },
+   "types": [
+    "working_student"
+   ],
+   "field": "tech",
+   "sub_field": "cybersecurity",
+   "working_mode": "hybrid",
+   "salary": {
+    "min": 17,
+    "max": 18,
+    "currency": "EUR",
+    "period": "hour"
+   },
+   "skills": [
+    "Mobile Device Management",
+    "ISMS",
+    "ISO/IEC 27001",
+    "Cloud-Infrastruktur",
+    "BSI IT-Grundschutz",
+    "Bash",
+    "TypeScript",
+    "NIS2",
+    "Python",
+    "Identitäts- und Zugriffsmanagement",
+    "KPI-Dashboards"
+   ],
+   "languages": {
+    "german": "required",
+    "english": "required"
+   },
+   "sponsored": false,
+   "details": {
+    "study_fields": [
+     "computer_science",
+     "business_informatics"
+    ],
+    "study_fields_or_comparable": true,
+    "study_levels": [],
+    "min_semester": null,
+    "enrolment": "required",
+    "german_level": {
+     "level": "fluent",
+     "cefr": null
+    },
+    "english_level": {
+     "level": "fluent",
+     "cefr": null
+    },
+    "other_languages": [],
+    "hours_per_week": {
+     "min": 15,
+     "max": 20
+    },
+    "start": {
+     "asap": false,
+     "date": null
+    },
+    "duration_months": {
+     "min": 12,
+     "max": null
+    },
+    "internship_type": null,
+    "remote_days_max": null,
+    "benefits": [
+     "flexible_hours",
+     "team_events"
+    ],
+    "cover_letter": null,
+    "transcripts": null,
+    "prior_experience": null
+   },
+   "posted_at": "2026-12-08T17:02:02.415Z",
+   "first_seen_at": "2026-12-08T17:02:02.415Z",
+   "expires_at": null
+  },
+  {
+   "id": "48c79b66-87f5-49dd-b311-0d7a14697539",
+   "slug": "omterra-werkstudent-w-m-d-data-analyst-qualitaetsmanagement-2f13af72",
+   "title": "Werkstudent (w/m/d) Data Analyst Qualitätsmanagement",
+   "url": "https://www.workingstudentjobs.de/jobs/omterra-werkstudent-w-m-d-data-analyst-qualitaetsmanagement-2f13af72?ref=ai-job-search",
+   "apply_url": "https://www.workingstudentjobs.de/apply/48c79b66-87f5-49dd-b311-0d7a14697539?ref=ai-job-search",
+   "company": {
+    "name": "Omterra",
+    "slug": "omterra",
+    "url": "https://www.workingstudentjobs.de/jobs/at/omterra?ref=ai-job-search",
+    "logo_url": "https://assets.workingstudentjobs.de/company-logos/omterra.jpg",
+    "website_domain": "omterra.com"
+   },
+   "location": {
+    "city": "Berlin",
+    "city_slug": "berlin",
+    "state": "Berlin",
+    "state_code": "BE",
+    "country_code": "DE",
+    "postal_code": null,
+    "latitude": 52.52437,
+    "longitude": 13.41053
+   },
+   "types": [
+    "working_student"
+   ],
+   "field": "tech",
+   "sub_field": "data-analytics",
+   "working_mode": "onsite",
+   "salary": null,
+   "skills": [
+    "Microsoft 365",
+    "Alteryx",
+    "Snowflake",
+    "Power BI",
+    "Tableau",
+    "Microsoft Excel",
+    "SharePoint",
+    "Python",
+    "ETL",
+    "Excel VBA",
+    "SQL",
+    "SAP",
+    "Power Automate",
+    "Power Apps"
+   ],
+   "languages": {
+    "german": "required",
+    "english": "not_required"
+   },
+   "sponsored": false,
+   "details": {
+    "study_fields": [
+     "computer_science",
+     "business_informatics",
+     "engineering"
+    ],
+    "study_fields_or_comparable": true,
+    "study_levels": [],
+    "min_semester": null,
+    "enrolment": "required",
+    "german_level": null,
+    "english_level": null,
+    "other_languages": [],
+    "hours_per_week": {
+     "min": null,
+     "max": null
+    },
+    "start": {
+     "asap": false,
+     "date": null
+    },
+    "duration_months": {
+     "min": null,
+     "max": null
+    },
+    "internship_type": null,
+    "remote_days_max": null,
+    "benefits": [],
+    "cover_letter": null,
+    "transcripts": null,
+    "prior_experience": null
+   },
+   "posted_at": "2026-12-08T14:27:34.434Z",
+   "first_seen_at": "2026-12-08T14:27:34.434Z",
+   "expires_at": null
+  },
+  {
+   "id": "8b8fde44-3d45-443c-b01b-b5933f371f2f",
+   "slug": "bew-berliner-energie-und-waerme-gmbh-werkstudent-in-im-asset-9b4ffe86",
+   "title": "Werkstudent:in im Bereich Asset-Informationsmanagement ",
+   "url": "https://www.workingstudentjobs.de/jobs/bew-berliner-energie-und-waerme-gmbh-werkstudent-in-im-asset-9b4ffe86?ref=ai-job-search",
+   "apply_url": "https://www.workingstudentjobs.de/apply/8b8fde44-3d45-443c-b01b-b5933f371f2f?ref=ai-job-search",
+   "company": {
+    "name": "BEW Berliner Energie und Wärme GmbH",
+    "slug": "bew-berliner-energie-und-waerme-gmbh",
+    "url": "https://www.workingstudentjobs.de/jobs/at/bew-berliner-energie-und-waerme-gmbh?ref=ai-job-search",
+    "logo_url": "https://assets.workingstudentjobs.de/company-logos/bew-berliner-energie-und-wrme-gmbh.jpg",
+    "website_domain": "bew.berlin"
+   },
+   "location": {
+    "city": "Berlin",
+    "city_slug": "berlin",
+    "state": "Berlin",
+    "state_code": "BE",
+    "country_code": "DE",
+    "postal_code": null,
+    "latitude": 52.52437,
+    "longitude": 13.41053
+   },
+   "types": [
+    "working_student"
+   ],
+   "field": "tech",
+   "sub_field": "data-analytics",
+   "working_mode": "hybrid",
+   "salary": null,
+   "skills": [
+    "Dashboards",
+    "Power BI",
+    "Reporting",
+    "Python",
+    "Azure Databricks",
+    "SQL"
+   ],
+   "languages": {
+    "german": "required",
+    "english": "not_required"
+   },
+   "sponsored": false,
+   "details": {
+    "study_fields": [
+     "engineering",
+     "business_informatics",
+     "data_science"
+    ],
+    "study_fields_or_comparable": true,
+    "study_levels": [],
+    "min_semester": null,
+    "enrolment": "required",
+    "german_level": {
+     "level": "fluent",
+     "cefr": "C1"
+    },
+    "english_level": null,
+    "other_languages": [],
+    "hours_per_week": {
+     "min": null,
+     "max": null
+    },
+    "start": {
+     "asap": true,
+     "date": null
+    },
+    "duration_months": {
+     "min": null,
+     "max": null
+    },
+    "internship_type": null,
+    "remote_days_max": null,
+    "benefits": [
+     "drinks_snacks",
+     "meals"
+    ],
+    "cover_letter": "required",
+    "transcripts": null,
+    "prior_experience": null
+   },
+   "posted_at": "2026-12-08T13:25:21.347Z",
+   "first_seen_at": "2026-12-08T13:57:16.331Z",
+   "expires_at": null
+  }
+ ],
+ "links": {
+  "self": "https://www.workingstudentjobs.de/api/v1/jobs?field=tech&city=berlin&since=2026-11-24&limit=300&ref=ai-job-search"
+ },
+ "meta": {
+  "limit": 300,
+  "count": 4,
+  "api_version": "1.0"
+ }
+}
