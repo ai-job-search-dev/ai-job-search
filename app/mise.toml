@@ -28,6 +28,11 @@ run = "npm ci --ignore-scripts --no-audit --no-fund"
 description = "Unit tests (offline, fake Cloudflare API)"
 run = "npm test"
 
+[tasks.bundle]
+description = "Build the Worker bundle into dist/worker.js (wrangler deploy --dry-run)"
+depends = ["install"]
+run = "npm run bundle"
+
 [tasks.fmt]
 description = "OpenTofu format check (offline)"
 run = "tofu -chdir=infra fmt -check -diff -recursive"
@@ -92,9 +97,14 @@ description = "Both preflight steps, as CI runs them"
 depends = ["preflight-names", "preflight-token"]
 
 [tasks.plan]
-description = "Dry-run plan against current Cloudflare state. Read-only: creates nothing, not even the state bucket. Needs site/ (mise run site)"
+description = "Dry-run plan against current Cloudflare state. Read-only: creates nothing, not even the state bucket. Needs app/web (the Worker serves it)"
 depends = ["install"]
 run = "node deploy/with-settings.mjs node deploy/deploy.mjs --dry-run"
+
+[tasks.plan-stg]
+description = "Same as plan, against the stg environment (separate state key and plan file)"
+depends = ["install"]
+run = "node deploy/with-settings.mjs node deploy/deploy.mjs --dry-run --env stg"
 
 [tasks.settings]
 description = "Show where the settings would come from (1Password vault, .env or environment) and which are set. Never prints values"
@@ -103,12 +113,17 @@ run = "node deploy/with-settings.mjs --show"
 # --- writes: deliberate ---------------------------------------------------------------------------------------------
 
 [tasks.plan-save]
-description = "Plan and save it for apply. Creates only the empty OpenTofu state bucket if it is missing. Needs site/"
+description = "Plan and save it for apply. Creates only the empty OpenTofu state bucket if it is missing."
 depends = ["install"]
 run = "node deploy/with-settings.mjs node deploy/deploy.mjs"
 
+[tasks.plan-save-stg]
+description = "Same as plan-save, against the stg environment (separate state key and plan file)"
+depends = ["install"]
+run = "node deploy/with-settings.mjs node deploy/deploy.mjs --env stg"
+
 [tasks.apply]
-description = "Plan, then apply that plan to Cloudflare (infrastructure, Worker and the static site). Refuses without --confirm-apply"
+description = "Plan, then apply that plan to Cloudflare (infrastructure, the Worker bundle and app/web assets). Refuses without --confirm-apply"
 depends = ["install"]
 usage = '''
 flag "--confirm-apply" help="Required. Without it nothing is changed."
@@ -120,4 +135,19 @@ if [ "${usage_confirm_apply:-}" != "true" ]; then
 fi
 node deploy/with-settings.mjs node deploy/deploy.mjs
 node deploy/with-settings.mjs node deploy/deploy.mjs --apply
+'''
+
+[tasks.apply-stg]
+description = "Plan, then apply that plan to the stg environment. Refuses without --confirm-apply"
+depends = ["install"]
+usage = '''
+flag "--confirm-apply" help="Required. Without it nothing is changed."
+'''
+run = '''
+if [ "${usage_confirm_apply:-}" != "true" ]; then
+  echo "Refusing to change Cloudflare without --confirm-apply. Read-only first: mise run plan-stg" >&2
+  exit 2
+fi
+node deploy/with-settings.mjs node deploy/deploy.mjs --env stg
+node deploy/with-settings.mjs node deploy/deploy.mjs --env stg --apply
 '''

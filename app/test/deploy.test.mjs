@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { checkEnv, compatibilityDate, run, DeployError, STATE_BUCKET, envProblems, secretsMode, preflightNames, preflightToken, planDestroys, redact } from "../deploy/deploy.mjs";
+import { checkEnv, compatibilityDate, run, DeployError, STATE_BUCKET, envProblems, secretsMode, preflightNames, preflightToken, planDestroys, redact, parseArgs, planPath } from "../deploy/deploy.mjs";
+import { buildAuthHeaders, runSpikeS1, SpikeError } from "../scripts/spike_verify.mjs";
 
 // Shared fixture values: change them here, not in each test.
 const HOST = "dashboard.example.com", ZONE = "example.com", TEAM = "example", EMAIL = "me@example.com";
@@ -10,7 +11,7 @@ const env = { CLOUDFLARE_API_TOKEN: "SECRET-TOKEN-123", CLOUDFLARE_ACCOUNT_ID: "
 const template = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 
 // Fake Cloudflare API + site. orgDomain: existing Zero Trust auth domain, or null for none.
-function fetcher({ orgDomain = "team.cloudflareaccess.com", siteStatus = 302, zone = ZONE, zoneAccount = "acct", fail = [], domains = [], dns = [], bucket = true } = {}) {
+function fetcher({ orgDomain = "team.cloudflareaccess.com", siteStatus = 302, apiStatus = siteStatus, zone = ZONE, zoneAccount = "acct", fail = [], domains = [], dns = [], bucket = true } = {}) {
   return async (url) => {
     const u = String(url);
     const ok = (result) => new Response(JSON.stringify({ success: true, result }), { status: 200 });
@@ -22,8 +23,9 @@ function fetcher({ orgDomain = "team.cloudflareaccess.com", siteStatus = 302, zo
     if (u.includes("/workers/domains")) return ok(domains);
     if (u.includes("/dns_records")) return ok(dns);
     if (u.endsWith(`/r2/buckets/${STATE_BUCKET}`)) return bucket ? ok({ name: STATE_BUCKET }) : new Response(JSON.stringify({ success: false, errors: [{ message: "The specified bucket does not exist." }] }), { status: 404 });
-    if (/\/(workers\/scripts|r2\/buckets|workers\/routes|access\/apps)/.test(u)) return ok([]);
-    return new Response("", { status: siteStatus, headers: { location: "https://team.cloudflareaccess.com/login" } });
+    if (/\/(workers\/scripts|r2\/buckets|workers\/routes|access\/apps|access\/service_tokens|d1\/database)/.test(u)) return ok([]);
+    const status = u.endsWith("/api/health") ? apiStatus : siteStatus;
+    return new Response("", { status, headers: { location: "https://team.cloudflareaccess.com/login" } });
   };
 }
 
@@ -39,7 +41,7 @@ function harness({ destroys = [], state = "", teamDomain = "team.cloudflareacces
   const removed = [];
   return { cmds, files, removed, exec, writeFile: (p, t) => { files[p] = t; }, removeFile: (p) => { removed.push(p); } };
 }
-const base = (h, extra = {}) => ({ env, log: () => {}, exec: h.exec, writeFile: h.writeFile, removeFile: h.removeFile, readTemplate: () => template, fetchFn: fetcher(), hasSite: () => true, planFresh: () => true, ...extra });
+const base = (h, extra = {}) => ({ env, log: () => {}, exec: h.exec, writeFile: h.writeFile, removeFile: h.removeFile, readTemplate: () => template, fetchFn: fetcher(), webReady: () => true, planFresh: () => true, ...extra });
 const tofuCmds = (h) => h.cmds.filter((c) => c.line.startsWith("tofu"));
 const t0 = (h) => tofuCmds(h).at(-1).env;
 // Command lines and file paths use the platform separator; compare them as POSIX paths.
@@ -61,8 +63,10 @@ test("plan mode: existing bucket and team, only init/validate/plan", async () =>
   assert.ok(h.cmds.some((c) => c.line.includes("wrangler deploy --dry-run --outdir dist")), "validates the static bundle before planning");
   assert.equal(t0(h).TF_VAR_zone_id, "zone-id");
   assert.equal(t0(h).TF_VAR_compatibility_date, compatibilityDate(template));
+  assert.equal(t0(h).TF_VAR_env, "prd");
   const t = tofuCmds(h);
   assert.ok(t[0].line.includes(" init ") && t[0].line.includes(`-backend-config=bucket=${STATE_BUCKET}`));
+  assert.ok(!t[0].line.includes("-backend-config=key="), "prd keeps the default state key");
   assert.equal(t[0].env.AWS_ENDPOINT_URL_S3, "https://acct.r2.cloudflarestorage.com");
   assert.equal(t[0].env.AWS_ACCESS_KEY_ID, "token-id-1");
   assert.equal(t[0].env.AWS_SECRET_ACCESS_KEY, createHash("sha256").update("SECRET-TOKEN-123").digest("hex"));
@@ -71,6 +75,28 @@ test("plan mode: existing bucket and team, only init/validate/plan", async () =>
   assert.equal(t.at(-1).env.TF_VAR_team_domain, "team.cloudflareaccess.com");
   assert.deepEqual(Object.keys(h.files), [], "plan writes no files");
   assert.ok(!logs.join("\n").includes("SECRET-TOKEN"));
+});
+
+test("--env stg: separate state key, plan file, and TF_VAR_env", async () => {
+  const h = harness();
+  await run(base(h, { envName: "stg" }));
+  const t = tofuCmds(h);
+  assert.ok(t[0].line.includes(`-backend-config=bucket=${STATE_BUCKET}`));
+  assert.ok(t[0].line.includes("-backend-config=key=ai-job-search/stg.tfstate"));
+  assert.ok(t.some((c) => posix(c.line).includes("dashboard-stg.tfplan")), t.map((c) => c.line).join("\n"));
+  assert.ok(!t.some((c) => posix(c.line).includes("dashboard.tfplan") && !posix(c.line).includes("dashboard-stg.tfplan")));
+  assert.equal(t.at(-1).env.TF_VAR_env, "stg");
+  assert.match(planPath("stg"), /dashboard-stg\.tfplan$/);
+  assert.match(planPath("prd"), /dashboard\.tfplan$/);
+});
+
+test("parseArgs: defaults to prd, accepts stg (both forms), rejects anything else", () => {
+  assert.deepEqual(parseArgs([]), { apply: false, dryRun: false, envName: "prd" });
+  assert.equal(parseArgs(["--env", "stg"]).envName, "stg");
+  assert.equal(parseArgs(["--env=stg"]).envName, "stg");
+  assert.equal(parseArgs(["--apply", "--dry-run", "--env", "prd"]).apply, true);
+  assert.throws(() => parseArgs(["--env", "foo"]), DeployError);
+  assert.throws(() => parseArgs(["--env"]), DeployError);
 });
 
 test("missing state bucket: the bootstrap stack creates it with local state, then moves that state into it", async () => {
@@ -145,15 +171,20 @@ test("apply: applies exactly the saved plan, with the settings as variables, and
   assert.ok(!lines.some((l) => /wrangler/.test(l)), "the apply step never runs wrangler");
 });
 
-test("the static site must be built before any plan or apply", async () => {
+test("the dashboard page must be present before any plan or apply", async () => {
   const h = harness();
-  await assert.rejects(run(base(h, { hasSite: () => false })), /build_report/);
+  await assert.rejects(run(base(h, { webReady: () => false })), /web\/index\.html/);
   assert.equal(h.cmds.length, 0);
 });
 
-test("fails loudly if the site is served without Access", async () => {
+test("fails loudly if the page is served without Access", async () => {
   const h = harness();
   await assert.rejects(run(base(h, { apply: true, fetchFn: fetcher({ siteStatus: 200 }) })), /SECURITY/);
+});
+
+test("fails loudly if /api/health answers anonymously even when / is blocked", async () => {
+  const h = harness();
+  await assert.rejects(run(base(h, { apply: true, fetchFn: fetcher({ siteStatus: 302, apiStatus: 200 }) })), /SECURITY: unauthenticated request to https:\/\/dashboard\.example\.com\/api\/health returned 200/);
 });
 
 test("wrangler.toml runs the Worker first for the API and serves the static site folder otherwise", () => {
@@ -217,9 +248,12 @@ test("preflight token: passes, or names each permission the token lacks", async 
   const good = reports();
   await preflightToken(env, { fetchFn: fetcher(), report: good.report });
   assert.match(good.r[0], /Zero Trust team exists/);
+  assert.match(good.r[0], /D1: Edit/);
+  assert.match(good.r[0], /Access: Service Tokens: Edit/);
   const bad = reports();
-  await assert.rejects(preflightToken(env, { fetchFn: fetcher({ fail: ["/workers/routes", "/r2/buckets"] }), report: bad.report }), /2 problems/);
+  await assert.rejects(preflightToken(env, { fetchFn: fetcher({ fail: ["/workers/routes", "/r2/buckets", "/d1/database", "/access/service_tokens"] }), report: bad.report }), /4 problems/);
   assert.match(bad.r[0], /Workers Routes: Edit/); assert.match(bad.r[0], /R2 Storage: Edit/);
+  assert.match(bad.r[0], /D1: Edit/); assert.match(bad.r[0], /Access: Service Tokens: Edit/);
   const none = reports();
   await assert.rejects(preflightToken(env, { fetchFn: fetcher({ zone: "other.net" }), report: none.report }), DeployError);
   assert.match(none.r[0], /No Cloudflare zone/);
@@ -288,4 +322,55 @@ test("resolveSettings: both sources at once is an error naming each leftover, in
   assert.match(r.error, /CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCESS_ALLOWED_EMAILS are also set/);
   assert.doesNotMatch(r.error, /CLOUDFLARE_HOSTNAME/); // an empty CI secret counts as unset
   assert.ok(r.child); // the names preflight can still run and report it
+});
+
+// --- spike verification runner (scripts/spike_verify.mjs) ---
+const TOKEN_ENV = { CF_ACCESS_CLIENT_ID: "client-id", CF_ACCESS_CLIENT_SECRET: "client-secret" };
+const fakeJson = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body, text: async () => JSON.stringify(body) });
+
+test("buildAuthHeaders: two headers by default, one JSON Authorization for remote harnesses, or none", () => {
+  assert.deepEqual(buildAuthHeaders(TOKEN_ENV), { "CF-Access-Client-Id": "client-id", "CF-Access-Client-Secret": "client-secret" });
+  const single = buildAuthHeaders(TOKEN_ENV, { singleHeader: true });
+  assert.deepEqual(Object.keys(single), ["Authorization"]);
+  assert.deepEqual(JSON.parse(single.Authorization), { "cf-access-client-id": "client-id", "cf-access-client-secret": "client-secret" });
+  assert.deepEqual(buildAuthHeaders(TOKEN_ENV, { noAuthHeaders: true }), {});
+});
+
+test("buildAuthHeaders: names the missing variable and never echoes a secret", () => {
+  assert.throws(() => buildAuthHeaders({ CF_ACCESS_CLIENT_ID: "client-id" }), (e) => e instanceof SpikeError && /CF_ACCESS_CLIENT_SECRET/.test(e.message) && !/client-id|client-secret/.test(e.message));
+  assert.throws(() => buildAuthHeaders({}), /CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET/);
+});
+
+function raceFetcher({ head = 10, bothWin = false, failStatus = null } = {}) {
+  let current = head;
+  const fetchFn = async (url, init = {}) => {
+    if ((init.method || "GET") === "GET") return fakeJson(200, { head_seq: current });
+    if (failStatus) return fakeJson(failStatus, { error: "boom" });
+    const body = JSON.parse(init.body);
+    assert.ok(Array.isArray(body.rows) && body.rows.length === 1);
+    assert.ok(Array.isArray(body.roles));
+    if (bothWin) { current += 1; return fakeJson(200, { head_seq: current }); }
+    if (body.expect_head_seq === current) { current += 1; return fakeJson(200, { head_seq: current }); }
+    return fakeJson(409, { error: "conflict", head_seq: current });
+  };
+  return { fetchFn, get head() { return current; } };
+}
+
+test("S1 passes a simulated 5-iteration race: one 2xx winner and one 409 per pair, exact head progression", async () => {
+  const sim = raceFetcher({ head: 10 });
+  const result = await runSpikeS1({ baseUrl: "https://dashboard.example.com", iterations: 5, fetchFn: sim.fetchFn });
+  assert.deepEqual(result, { ok: true, initialHead: 10, finalHead: 15, iterations: 5 });
+  assert.equal(sim.head, 15);
+});
+
+test("S1 fails on split-brain (both writers win)", async () => {
+  await assert.rejects(runSpikeS1({ baseUrl: "https://dashboard.example.com", iterations: 1, fetchFn: raceFetcher({ bothWin: true }).fetchFn }), /race invariant/);
+});
+
+test("S1 fails on an unexpected 5xx", async () => {
+  await assert.rejects(runSpikeS1({ baseUrl: "https://dashboard.example.com", iterations: 1, fetchFn: raceFetcher({ failStatus: 500 }).fetchFn }), /race invariant/);
+});
+
+test("S1 fails cleanly when /api/events is not deployed yet", async () => {
+  await assert.rejects(runSpikeS1({ baseUrl: "https://dashboard.example.com", fetchFn: async () => fakeJson(404, {}) }), /PR 6 \/ Phase 4/);
 });
