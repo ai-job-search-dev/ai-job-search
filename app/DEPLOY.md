@@ -26,24 +26,9 @@ Only if the preflight says so: enable **R2** (Dashboard, R2 Object Storage, free
 
 ## Deploying from a repository that holds the records
 
-The public fork never sees real records. A private repository that has them calls the composite action `.github/actions/dashboard` from a small workflow of its own (path-filtered to the records, plus a manual run), so the logs, the data and the settings stay private while all of the build and deploy logic stays here:
+The public fork never sees real records. Keep them in a private repository created from this one (SETUP.md) and sync this fork into it: the private repository then carries `app/`, `.github/actions/dashboard` and `.github/workflows/deploy-dashboard.yml` unchanged, and needs no workflow or code of its own. Run every step in this file from the private clone, so `mise run setup` writes its settings (repository variables and secrets) to the private repository and never to a public one.
 
-```yaml
-jobs:
-  dashboard:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@<sha> # records, no credentials kept
-        with: { persist-credentials: false }
-      - uses: dbensmith/ai-job-search-dashboard/.github/actions/dashboard@<sha> # master
-        with:
-          data-dir: .
-          cloud: ${{ vars.DASHBOARD_DEPLOY == 'true' }}
-          mode: plan
-          # op-vault / cloudflare-api-token / tf-encryption / hostname / allowed-emails, as in deploy-dashboard.yml
-```
-
-The action reads `tracker/events.csv` and `documents/applications/` under `data-dir` (the root `job_search_tracker.csv` that upstream's report reads is derived from the log), builds `site/` and runs the same preflight, plan and apply as this repo's own workflow. Without `data-dir` it builds the demo from `tracker/examples/events.csv`. It fails if `data-dir` is set and the calling repository is not private.
+In a private repository `deploy-dashboard.yml` passes `data-dir: .`, so the action reads `tracker/events.csv` and `documents/applications/` from that checkout (the root `job_search_tracker.csv` that upstream's report reads is derived from the log). In a public repository it passes nothing and builds the demo from `tracker/examples/events.csv`. The action also refuses a `data-dir` in a public repository, so a mistake cannot publish a record in a run log.
 
 ## Local development (mise)
 

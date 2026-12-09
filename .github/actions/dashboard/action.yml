@@ -1,8 +1,8 @@
 # The dashboard build and deploy, as one composite action. The public fork owns all of the logic (checks, the site build,
 # the Cloudflare preflight, plan and apply); a repository that holds real records calls it with a checkout of its own
 # data and passes its own settings. The records are read on the caller's runner only, so they never reach this
-# repository, its logs or its artifacts. Called from this repo's deploy-dashboard.yml (sample data) and from the private
-# repo's dashboard.yml (real data, pinned by commit SHA). Design: app/docs/design/data-pipeline.md; setup: app/DEPLOY.md.
+# repository, its logs or its artifacts. Called from deploy-dashboard.yml, which every clone carries unchanged: sample data in
+# a public repository, the repository's own records in a private one. Design: app/docs/design/data-pipeline.md; setup: app/DEPLOY.md.
 name: Dashboard
 description: Build the static dashboard from a data checkout, then plan or apply it to Cloudflare (OpenTofu, Access).
 
@@ -111,6 +111,10 @@ runs:
       env:
         DATA: ${{ steps.where.outputs.data }}
       run: |
+        if [ -n "$DATA" ] && [ ! -f "$DATA/tracker/events.csv" ] && [ ! -f "$DATA/job_search_tracker.csv" ]; then
+          echo "::notice::No records in this repository yet (tracker/events.csv); building the demo from the sample data."
+          DATA=""
+        fi
         if [ -n "$DATA" ]; then
           python3 tools/build_report.py --root "$DATA" --out site
         else

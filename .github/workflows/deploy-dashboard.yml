@@ -1,6 +1,7 @@
 # Checks and deploys the dashboard (app/ and the static site/ built by tools/build_report.py) with no buttons to press. Every command is a mise task (app/mise.toml) that also runs locally. One job, path-filtered, to keep Actions minutes low.
-# The steps live in the composite action .github/actions/dashboard, which a private repository with real records calls too
-# (its own dashboard.yml, pinned by SHA); this workflow runs it on the sample data only, with the repo's own settings.
+# The steps live in the composite action .github/actions/dashboard. Any clone deploys with this same workflow, unchanged:
+# in a private repository it builds from that repo's own records (data-dir .); in a public one, from the sample data only.
+# A private repository gets this file, app/ and the action from fork syncs and adds nothing of its own but settings.
 #   pull request  : unit tests, tofu fmt/validate, then (same-repo PRs only) a read-only dry run: preflight and
 #                   `tofu plan`, posted as a PR comment and job summary. Nothing is created or changed.
 #   push to master: the same, then APPLY if the repository variable DEPLOY_AUTO_APPLY is "true"; otherwise plan only.
@@ -29,6 +30,8 @@ on:
       - "tools/html_report.py"
       - "tools/report_data.py"
       - "tracker/**"
+      - "job_search_tracker.csv"
+      - "documents/applications/**/outcome.md"
       - ".github/workflows/deploy-dashboard.yml"
       - ".github/actions/dashboard/**"
   workflow_dispatch:
@@ -65,8 +68,10 @@ jobs:
       # (every task runs under `op run --env-file app/1password.env`, signed in as the service account in
       # OP_SERVICE_ACCOUNT_TOKEN); unset means the GitHub secrets below. Both at once fails the preflight by name, so the
       # secrets are always passed through. `op` comes from app/mise.lock (checksummed), as on a dev box.
+      # Real records only where the run's logs are private; a public repo builds the demo from tracker/examples/.
       - uses: ./.github/actions/dashboard
         with:
+          data-dir: ${{ github.event.repository.private && '.' || '' }}
           cloud: ${{ vars.DASHBOARD_DEPLOY == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.event_name == 'workflow_dispatch' || vars.OP_VAULT_BOOTSTRAP != '' || secrets.CLOUDFLARE_API_TOKEN != '' || secrets.CLOUDFLARE_HOSTNAME != '' || vars.CLOUDFLARE_HOSTNAME != '' || secrets.CLOUDFLARE_ACCESS_ALLOWED_EMAILS != '' || vars.CLOUDFLARE_ACCESS_ALLOWED_EMAILS != '') }}
           mode: ${{ github.event_name == 'pull_request' && 'dry-run' || github.event_name == 'workflow_dispatch' && inputs.mode || (vars.DEPLOY_AUTO_APPLY == 'true' && 'apply' || 'plan') }}
           checks: "true"
