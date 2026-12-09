@@ -142,7 +142,9 @@ Back in the main context, for each scored job:
    trailing country name, so `Acme` matches `Acme A/S`; it errs loose because a false match
    only adds a marker, and the marker names the tracker's own spelling so the user can tell.
    The company+role exclusion in Step 1 stays exact. It costs no fetch: the tool reads it
-   from the tracker it already loads for exclusion. `date` is the tracker row's `date`
+   from the tracker it already loads for exclusion, and Step 4's `apply` attaches the same
+   `prior_outcome` to each scored row it prints, so Step 5 takes the marker from that
+   output like `guard`, never from memory of Step 1. `date` is the tracker row's `date`
    (the submission date once `/outcome` moves a row off `drafted`); a `null` date is shown
    as "date unknown", never guessed.
 

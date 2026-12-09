@@ -449,6 +449,10 @@ def cmd_apply(args) -> int:
     if not isinstance(results, list):
         sys.exit("results file must be a JSON array of scoring objects")
 
+    # Step 5 builds the report from this output alone, so rule 8's marker has to
+    # arrive here too: the same lookup candidates ran in Step 1, read again
+    # rather than carried across the scoring phase in the model's context.
+    prior_by_company = latest_by_company(tracker_rows(args.tracker))
     rows, expired, unreachable, gave_up, errors = [], [], [], [], []
     for result in results:
         if not isinstance(result, dict):
@@ -595,27 +599,30 @@ def cmd_apply(args) -> int:
         else:
             entry.pop("guard", None)
 
-        rows.append(
-            {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "location": entry.get("location"),
-                "url": entry.get("url"),
-                "score": score,
-                "verdict": entry["rank_verdict"],
-                "location_verdict": entry["location_verdict"],
-                "language_gate": entry["language_gate"],
-                "language_note": entry.get("language_note"),
-                "deadline": entry.get("deadline"),
-                "posted_date": entry.get("posted_date"),
-                "employment_type": entry.get("employment_type"),
-                "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
-                "strengths": entry.get("strengths", []),
-                "gaps": entry.get("gaps", []),
-                "guard": entry.get("guard"),
-            }
-        )
+        row = {
+            "key": key,
+            "title": entry.get("title"),
+            "company": entry.get("company"),
+            "location": entry.get("location"),
+            "url": entry.get("url"),
+            "score": score,
+            "verdict": entry["rank_verdict"],
+            "location_verdict": entry["location_verdict"],
+            "language_gate": entry["language_gate"],
+            "language_note": entry.get("language_note"),
+            "deadline": entry.get("deadline"),
+            "posted_date": entry.get("posted_date"),
+            "employment_type": entry.get("employment_type"),
+            "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
+            "strengths": entry.get("strengths", []),
+            "gaps": entry.get("gaps", []),
+            "guard": entry.get("guard"),
+        }
+        # Only on a match, as in candidates, so every other row is unchanged.
+        prior = prior_by_company.get(company_key(entry.get("company")))
+        if prior:
+            row["prior_outcome"] = prior
+        rows.append(row)
 
     if not args.dry_run:
         save_state(args.state, doc)
@@ -682,6 +689,7 @@ def main() -> int:
 
     app = sub.add_parser("apply", parents=[common], help="write scoring results back and print the ranking")
     app.add_argument("--results", required=True, help="JSON array from the scoring agents")
+    app.add_argument("--tracker", type=Path, default=TRACKER)
     app.add_argument("--dry-run", action="store_true")
     app.set_defaults(func=cmd_apply)
 

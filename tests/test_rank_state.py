@@ -432,6 +432,49 @@ class Apply(RankStateCase):
         base.update(extra)
         return base
 
+    def _tracker(self, *rows):
+        """A tracker in the shape /apply Step 6b writes and /outcome updates."""
+        tracker = self.tmp / "tracker.csv"
+        header = ("date,company,sector,role,role_type,channel,status,contact_person,fit_rating,"
+                  "notes,cv_file,cover_letter_file,source,deadline\n")
+        lines = [f"{d},{company},Fintech,{role},S&O,portal,{status},,70,,,,https://example.com/{i},\n"
+                 for i, (d, company, role, status) in enumerate(rows)]
+        tracker.write_text(header + "".join(lines), encoding="utf-8")
+        return tracker
+
+    def test_apply_rows_carry_prior_outcome_for_step_5(self):
+        # Step 5 builds the report from apply's output alone (rank.md Step 4),
+        # so rule 8's marker must arrive there, not only in Step 1's candidates.
+        self.write_state({
+            "acme": entry(company="Acme", title="Operations Lead"),
+            "acme_far": entry(company="Acme", title="Program Manager"),
+            "delta": entry(company="Delta", title="Program Manager"),
+        })
+        tracker = self._tracker(("2026-08-01", "Acme A/S", "Strategy Manager", "rejected"))
+        out = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([
+            self._scored(key="acme"),
+            self._scored(key="acme_far", location_verdict="FAIL"),
+            self._scored(key="delta"),
+        ]))
+        expected = {"company": "Acme A/S", "status": "rejected", "role": "Strategy Manager", "date": "2026-08-01"}
+        ranked = {row["key"]: row for row in out["ranked"]}
+        self.assertEqual(ranked["acme"]["prior_outcome"], expected)
+        self.assertEqual(out["vetoed"][0]["key"], "acme_far")
+        self.assertEqual(out["vetoed"][0]["prior_outcome"], expected, "an excluded job keeps its marker too")
+        self.assertNotIn("prior_outcome", ranked["delta"], "a company not in the tracker gets no key")
+        self.assertNotIn("prior_outcome", self.read_state()["acme"], "a report field, never persisted")
+
+    def test_candidates_and_apply_report_the_same_prior_outcome(self):
+        self.write_state({"a": entry(company="Beta Denmark ApS", title="SOC Lead")})
+        tracker = self._tracker(
+            ("2026-07-01", "Beta", "SOC Analyst", "rejected"),
+            ("2026-09-15", "Beta", "Security Engineer", "interview"),
+        )
+        step1 = self.run_tool("candidates", "--tracker", str(tracker))["selected"][0]["prior_outcome"]
+        step4 = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([self._scored()]))
+        self.assertEqual(step4["ranked"][0]["prior_outcome"], step1)
+        self.assertEqual(step1["status"], "interview", "the latest row wins, whatever its status")
+
     def test_apply_persists_guard_verdict(self):
         # The scoring agent runs tools/posting_guard.py on each fetched body and
         # returns the verdict line as `guard`; it is stored additively and echoed
