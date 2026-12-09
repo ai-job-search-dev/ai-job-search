@@ -51,6 +51,11 @@ description = "Build the static site into site/ from the tracker CSV and events 
 dir = "{{config_root}}/.."
 run = "python3 tools/build_report.py --out site"
 
+[tasks."seed-demo"]
+description = "Seed dummy demo data (jobs, roles, events, global/report.json) into the configured records API (stg)"
+dir = "{{config_root}}/.."
+run = "python3 tools/records.py seed-demo"
+
 [tasks.check]
 description = "Everything CI checks without credentials: fmt, validate, test"
 depends = ["fmt", "validate", "test"]
