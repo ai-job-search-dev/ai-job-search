@@ -147,7 +147,8 @@ def kv_put(root: Path, ns: str, key: str, value, client=None, *, expect_updated_
             payload={"error": "conflict", "message": "KV entry changed concurrently.", "current": current_row},
         )
     _write_json_atomic(path, value)
-    if prev_updated is not None and _local_updated_at(path) == prev_updated:
+    curr_updated = _local_updated_at(path)
+    if prev_updated is not None and (curr_updated is None or curr_updated <= prev_updated):
         st = path.stat()
         next_ns = ((max(st.st_mtime_ns, prev_ns or 0) // 1_000_000) + 1) * 1_000_000
         os.utime(path, ns=(st.st_atime_ns, next_ns))

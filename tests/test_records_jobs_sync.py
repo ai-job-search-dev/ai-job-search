@@ -585,6 +585,19 @@ class KvTests(ServerTestCase):
             self.assertEqual(raised.exception.status, 409)
             prev = curr
 
+    def test_kv_store_file_backend_coarse_clock_regression(self):
+        root = self.dir / "repo"
+        kv_put(root, "gmail_sync", "cursor", {"step": 0})
+        path = root / "gmail_sync" / "cursor.json"
+        st = path.stat()
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+        prev = kv_get(root, "gmail_sync", "cursor")
+        curr = kv_put(root, "gmail_sync", "cursor", {"step": 1}, expect_updated_at=prev["updated_at"])
+        self.assertGreater(curr["updated_at"], prev["updated_at"])
+        with self.assertRaises(RecordsError) as raised:
+            kv_put(root, "gmail_sync", "cursor", {"step": 2}, expect_updated_at=prev["updated_at"])
+        self.assertEqual(raised.exception.status, 409)
+
     def test_import_research_dir(self):
         research = self.dir / "research"
         research.mkdir()
