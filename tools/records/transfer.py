@@ -81,12 +81,26 @@ def _fetch_optional(client: RecordsClient, name: str):
     return _collection_rows(payload, name), True
 
 
+def _api_jobs(client: RecordsClient):
+    """All jobs via cursor pagination; a 404 means the route is not built yet."""
+    try:
+        rows = list(client.iter_all_jobs())
+    except RecordsError as exc:
+        if exc.status == 404:
+            return [], False
+        raise
+    return rows, True
+
+
 def _api_collections(client: RecordsClient):
     collections = {}
     available = {}
     collections["files"] = client.list_files()
     available["files"] = True
-    for name in ("events", "jobs", "roles", "kv"):
+    jobs, ok = _api_jobs(client)
+    collections["jobs"] = jobs
+    available["jobs"] = ok
+    for name in ("events", "roles", "kv"):
         rows, ok = _fetch_optional(client, name)
         collections[name] = rows
         available[name] = ok
@@ -268,23 +282,69 @@ def _archive_counts(archive_dir: Path) -> dict:
     return counts
 
 
+def _read_jsonl(archive_dir: Path, name: str) -> list:
+    path = Path(archive_dir) / f"{name}.jsonl"
+    if not path.is_file():
+        return []
+    rows = []
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError as exc:
+            raise TransferError(f"{path}:{line_number}: invalid JSON: {exc}") from exc
+    return rows
+
+
+def _job_op(row):
+    if not isinstance(row, dict) or not isinstance(row.get("key"), str) or not row["key"]:
+        return None
+    if isinstance(row.get("entry"), dict):
+        entry = row["entry"]
+    else:
+        entry = {k: v for k, v in row.items() if k != "key"}
+    return {"op": "upsert", "key": row["key"], "entry": entry}
+
+
 def import_archive(
     archive_dir: Path,
     client: Optional[RecordsClient] = None,
     *,
     dry_run: bool = False,
 ) -> dict:
-    """Verify an archive and summarise it without mutating API state.
+    """Verify an archive and, for a live API import, upload jobs and kv rows.
 
-    Live batch upload is wired up by later phases on top of this verified
-    summary; until then both dry runs and API imports only check the archive.
+    Events stay untouched until a later phase. A dry run (or a file-backend
+    import) only verifies and summarises, exactly as before.
     """
     manifest = verify_manifest(archive_dir)
     counts = _archive_counts(Path(archive_dir))
+    applied = False
+    jobs_imported = 0
+    kv_imported = 0
+    if client is not None and not dry_run:
+        job_ops = [op for op in (_job_op(row) for row in _read_jsonl(archive_dir, "jobs")) if op is not None]
+        for start in range(0, len(job_ops), 100):
+            client.batch_jobs(job_ops[start : start + 100])
+        jobs_imported = len(job_ops)
+        for row in _read_jsonl(archive_dir, "kv"):
+            if not isinstance(row, dict):
+                continue
+            ns = row.get("ns", "company_research")
+            key = row.get("key")
+            if not isinstance(ns, str) or not isinstance(key, str) or not key:
+                continue
+            value = row["value"] if "value" in row else row
+            client.put_kv(ns, key, value)
+            kv_imported += 1
+        applied = True
     return {
         "ok": True,
         "dry_run": bool(dry_run),
-        "applied": False,
+        "applied": applied,
+        "jobs_imported": jobs_imported,
+        "kv_imported": kv_imported,
         "source": manifest.get("source"),
         "exported_at": manifest.get("exported_at"),
         "counts": counts,
@@ -303,7 +363,9 @@ def _snapshot(client: RecordsClient) -> dict:
         if isinstance(row, dict) and row.get("r2_key"):
             file_digests[row["r2_key"]] = row.get("sha256")
     counts = {"files": len(files)}
-    for name in ("events", "jobs", "roles"):
+    jobs, jobs_available = _api_jobs(client)
+    counts["jobs"] = len(jobs) if jobs_available else None
+    for name in ("events", "roles"):
         rows, available = _fetch_optional(client, name)
         counts[name] = len(rows) if available else None
     return {

@@ -81,8 +81,32 @@ RETRY_FIELDS = ("fetch_attempts", "first_unreachable", "last_fetch_error")
 TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
+def _maybe_records_client():
+    """A RecordsClient when RECORDS_URL is configured, else None (file-only mode)."""
+    if not os.environ.get("RECORDS_URL", "").strip():
+        return None
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from records.client import RecordsClient
+    from records.config import load_config
+
+    config = load_config()
+    if config is None:
+        return None
+    return RecordsClient(config)
+
+
 def load_state(path: Path) -> tuple[dict, dict]:
     """Return (document, seen-map). The map is mutated in place by callers."""
+    client = _maybe_records_client()
+    if client is not None:
+        from records.jobs_sync import pull_jobs
+
+        try:
+            pull_jobs(path, client)
+        except Exception as exc:
+            sys.exit(f"could not pull records from RECORDS_URL: {exc}")
     if not path.is_file():
         sys.exit(f"{path} not found - run /scrape first")
     try:
@@ -109,6 +133,14 @@ def save_state(path: Path, doc: dict) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    client = _maybe_records_client()
+    if client is not None:
+        from records.jobs_sync import push_jobs
+
+        try:
+            push_jobs(path, client)
+        except Exception as exc:
+            sys.exit(f"could not push records to RECORDS_URL: {exc}")
 
 
 def parse_timestamp(value) -> datetime | None:

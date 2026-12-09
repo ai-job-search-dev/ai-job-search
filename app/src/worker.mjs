@@ -4,6 +4,8 @@
 import { authenticateRequest, createAccessVerifier } from "./auth.mjs";
 import { HttpError, errorResponse, getSchemaVersion, jsonResponse } from "./db.mjs";
 import { handleFilesRequest } from "./routes/files.mjs";
+import { handleJobsRequest } from "./routes/jobs.mjs";
+import { handleKvRequest } from "./routes/kv.mjs";
 import { readBackupStatus } from "./backup.mjs";
 
 const isApiPath = (pathname) => pathname === "/api" || pathname.startsWith("/api/");
@@ -42,6 +44,14 @@ export function createWorker({ verifier, fetchFn } = {}) {
             return new Response(null, { status: 200, headers: { "content-type": "application/json; charset=utf-8" } });
           }
           return jsonResponse(status);
+        }
+
+        if (pathname === "/api/jobs" || pathname === "/api/jobs/batch" || pathname.startsWith("/api/jobs/")) {
+          return await handleJobsRequest(request, env, pathname);
+        }
+
+        if (pathname.startsWith("/api/kv/")) {
+          return await handleKvRequest(request, env, pathname);
         }
 
         if (pathname === "/api/files" || pathname.startsWith("/api/files/")) {
