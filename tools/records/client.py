@@ -252,3 +252,60 @@ class RecordsClient:
         return self.request_json(
             "DELETE", "/api/kv/" + quote(ns, safe="") + "/" + quote(key, safe="")
         )
+
+    def list_events(self, role_id=None, since_seq=None, limit=500) -> dict:
+        params = {
+            "id": role_id,
+            "since_seq": None if since_seq is None else str(since_seq),
+            "limit": None if limit is None else str(limit),
+        }
+        data = self.request_json("GET", "/api/events", params=params)
+        return data if isinstance(data, dict) else {"head_seq": 0, "events": [], "has_more": False}
+
+    def iter_all_events(self, role_id=None):
+        """Return (head_seq, events) for the whole log, following since_seq pages."""
+        events = []
+        seen = set()
+        since_seq = None
+        head_seq = 0
+        while True:
+            page = self.list_events(role_id=role_id, since_seq=since_seq, limit=500)
+            if isinstance(page.get("head_seq"), int):
+                head_seq = page["head_seq"]
+            rows = page.get("events") if isinstance(page.get("events"), list) else []
+            progressed = False
+            for row in rows:
+                seq = row.get("seq") if isinstance(row, dict) else None
+                if isinstance(seq, int) and seq in seen:
+                    continue
+                if isinstance(seq, int):
+                    seen.add(seq)
+                    if since_seq is None or seq > since_seq:
+                        since_seq = seq
+                        progressed = True
+                events.append(row)
+            if not page.get("has_more") or not progressed:
+                return head_seq, events
+
+    def post_events(self, expect_head_seq, rows, roles=None) -> dict:
+        return self.request_json(
+            "POST",
+            "/api/events",
+            body={"expect_head_seq": expect_head_seq, "rows": list(rows), "roles": list(roles or [])},
+        )
+
+    def list_roles(self, status=None, job_key=None) -> list:
+        data = self.request_json("GET", "/api/roles", params={"status": status, "job_key": job_key})
+        if isinstance(data, dict):
+            roles = data.get("roles")
+            return list(roles) if isinstance(roles, list) else []
+        return []
+
+    def get_role(self, role_id) -> dict:
+        return self.request_json("GET", "/api/roles/" + quote(str(role_id), safe=""))
+
+    def rebuild_roles(self, roles, expect_head_seq=None) -> dict:
+        body = {"roles": list(roles)}
+        if expect_head_seq is not None:
+            body["expect_head_seq"] = expect_head_seq
+        return self.request_json("PUT", "/api/roles/rebuild", body=body)

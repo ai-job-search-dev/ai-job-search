@@ -327,3 +327,7 @@ If the user decides to apply to any job, the tracker row is written by **job-app
 7. **No automated people lookups.** Referral contacts (Step 4.5) are LinkedIn search links only - never fetch or scrape LinkedIn people-search result pages programmatically.
 8. **Health checks are bounded and honest.** Step 4.75 spends at most one probe, one retry, and (in `health` mode) one detail fetch per portal - a diagnosis, not a crawl. A rate-limit is never evidence of breakage. Health verdicts come only from observed CLI output; a portal that could not be tested is reported as inconclusive, never guessed. The `enabled` toggle is the only thing the health check may edit, and only with confirmation.
 9. **Flag distribution patterns, never accuse.** The mass-posting signal (Step 2.5) describes how a listing is being distributed, not a claim that the employer is a scam. Never name a company as fraudulent or untrustworthy - present the observation and let the user decide.
+
+## Records API (when RECORDS_URL is set)
+
+When `RECORDS_URL` is set, previously seen jobs can be listed with `python3 tools/records.py jobs list` (and inspected with `python3 tools/records.py jobs get <key>`) for the dedupe checks above, and new finds sync to the API through the same state tooling. The local `job_scraper/seen_jobs.json` flow is unchanged when it is not set.

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import subprocess
 import sys
 from datetime import date
@@ -27,6 +28,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tracker as t  # noqa: E402
 from job_key import make_key  # noqa: E402
+
+try:
+    from records.client import RecordsError
+except Exception:  # noqa: BLE001 - records is optional for the file backend
+    class RecordsError(RuntimeError):  # type: ignore[no-redef]
+        """Fallback when the records package cannot be imported."""
 
 # Pack CSV statuses that mean the application has left our hands (see tracker/schema.json for the lifecycle).
 SUBMITTED = {"applied", "interview", "offer", "hired", "rejected", "no_response", "no response", "withdrawn",
@@ -45,15 +52,31 @@ def head_sha() -> str:
         return ""
 
 
+def _retry_command(rid: str, on: str, note: str, artifact: str, commit: str) -> str:
+    parts = ["retry: python3 tools/records.py", "submit", rid, "--date", on]
+    if note:
+        parts += ["--note", note]
+    if artifact:
+        parts += ["--artifact", artifact]
+    if commit:
+        parts += ["--commit", commit]
+    return " ".join(parts)
+
+
 def submit(events: Path, csv_path: Path, rid: str, on: str, note: str = "", artifact: str = "", commit: str = "") -> dict:
     roles = t.load_roles(events)
     rid = t.find_id(roles, rid)
     role = next(r for r in roles if r["id"] == rid)
     if applied_on(role):
         return role  # idempotent: re-running after a partial failure records nothing twice
-    if role["status"] == "found":  # the lifecycle has no found -> applied; a never-drafted referral passes through considering
-        roles = t.append_event(events, rid, "decided_to_apply", on)
-    roles = t.append_event(events, rid, "applied", on, note=note, artifact=artifact, commit=commit or head_sha())
+    try:
+        if role["status"] == "found":  # the lifecycle has no found -> applied; a never-drafted referral passes through considering
+            roles = t.append_event(events, rid, "decided_to_apply", on)
+        roles = t.append_event(events, rid, "applied", on, note=note, artifact=artifact, commit=commit or head_sha())
+    except (RecordsError, SystemExit):
+        if os.environ.get("RECORDS_URL", "").strip():
+            print(_retry_command(rid, on, note, artifact, commit), file=sys.stderr)
+        raise
     t.sync_csv(roles, csv_path)
     done = next(r for r in roles if r["id"] == rid)
     if not applied_on(done):
@@ -108,7 +131,13 @@ def main(argv=None) -> int:
     if a.cmd == "submit":
         if not t.is_date(a.date):
             return _err("--date must be YYYY-MM-DD", 2)
-        done = submit(a.events, a.csv, a.id, a.date, a.note, a.artifact, a.commit)
+        try:
+            done = submit(a.events, a.csv, a.id, a.date, a.note, a.artifact, a.commit)
+        except RecordsError as exc:
+            return _err(str(exc), 1)
+        except SystemExit as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
         print(f"recorded: {done['id']} status={done['status']} applied_on={applied_on(done)}")
         print("next: set the pack CSV row to applied (receipt above), then run check-packs")
         return 0

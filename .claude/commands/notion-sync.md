@@ -156,3 +156,7 @@ The sync contract is tool-agnostic; only the two sections marked *(Notion bindin
 - **Step 3** (locate/create the database) for the equivalent container in the target tool, using the same property table and a renamed sync-state file
 
 Like the portal skills, tool bindings beyond this Notion reference live in forks, where their maintainers can test them against a live workspace.
+
+## Records API (when RECORDS_URL is set)
+
+When `RECORDS_URL` is set, the sync set can be read from the API instead of only the local files: `python3 tools/records.py roles list` for tracked applications (with `python3 tools/records.py roles get <id>` for one role's full record) and `python3 tools/records.py jobs list` for scraped/ranked jobs. Status and deadline precedence above are unchanged, and Notion remains a read-only view that never writes back.

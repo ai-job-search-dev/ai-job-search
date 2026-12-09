@@ -78,3 +78,7 @@ Relay the script's one-line summary and the output path, say the file opens dire
 - **Data-only.** Reads and renders; never writes to the tracker or archive.
 - **Idempotent.** Re-running overwrites the previous report at the same path.
 - **No fabrication.** Every number comes from the CSV or outcome files.
+
+## Records API (when RECORDS_URL is set)
+
+When `RECORDS_URL` is set, `python3 tools/records.py report` builds the same dashboard from the live roles (local and API `outcome.md` files included) and publishes `report.json`/`report.html` to the API; `python3 tools/build_report.py` renders the same report offline from them. The CSV-and-archive inputs above remain the source of every figure; the API only carries the same derived view.
