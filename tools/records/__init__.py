@@ -10,6 +10,13 @@ from .config import (
     load_config,
     redact_secrets,
 )
+from .transfer import (
+    TransferError,
+    compare_environments,
+    export_archive,
+    import_archive,
+    verify_manifest,
+)
 from .files_sync import (
     FileSpec,
     changed_paths_for_commit,
@@ -25,6 +32,11 @@ from .files_sync import (
 
 __all__ = [
     "ConfigError",
+    "TransferError",
+    "compare_environments",
+    "export_archive",
+    "import_archive",
+    "verify_manifest",
     "FileSpec",
     "RecordsClient",
     "RecordsConfig",

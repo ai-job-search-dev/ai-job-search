@@ -4,6 +4,7 @@
 import { authenticateRequest, createAccessVerifier } from "./auth.mjs";
 import { HttpError, errorResponse, getSchemaVersion, jsonResponse } from "./db.mjs";
 import { handleFilesRequest } from "./routes/files.mjs";
+import { readBackupStatus } from "./backup.mjs";
 
 const isApiPath = (pathname) => pathname === "/api" || pathname.startsWith("/api/");
 
@@ -29,6 +30,18 @@ export function createWorker({ verifier, fetchFn } = {}) {
             schema_version: schemaVersion,
             auth: { kind: auth.principal.isServiceToken ? "service_token" : "browser" },
           });
+        }
+
+        if (pathname === "/api/backup-status") {
+          const method = String(request.method || "GET").toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            return errorResponse(405, "method_not_allowed", "Use GET for /api/backup-status.", {}, { allow: "GET, HEAD" });
+          }
+          const status = await readBackupStatus(env.DB);
+          if (method === "HEAD") {
+            return new Response(null, { status: 200, headers: { "content-type": "application/json; charset=utf-8" } });
+          }
+          return jsonResponse(status);
         }
 
         if (pathname === "/api/files" || pathname.startsWith("/api/files/")) {
