@@ -7,9 +7,9 @@
 # mise's own cache, and uv's cache. Never reads or prints secrets.
 set -euo pipefail
 
-# The mise version is declared once in .mise-version, which Renovate bumps; both mise-action steps and this
-# script read it, so a bump needs no edit here. The sha256 comes from that release's SHASUMS256.txt and is
-# checked against the tarball.
+# The mise version is declared once in .mise-version, which Renovate bumps; the mise-action step in the
+# composite dashboard action and this script read it, so a bump needs no edit here. The sha256 comes from
+# that release's SHASUMS256.txt and is checked against the tarball.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MISE_VERSION=$(cat "$root/.mise-version")
 [ -n "$MISE_VERSION" ] || { echo "session-setup: .mise-version is empty" >&2; exit 1; }

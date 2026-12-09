@@ -21,7 +21,6 @@ UPSTREAM_OWNED = (
 )
 
 MISE_CONSUMERS = (
-    ".github/workflows/dashboard-ci.yml",
     ".github/actions/dashboard/action.yml",
     "scripts/session-setup.sh",
 )
@@ -42,8 +41,8 @@ class SingleSourceOfTruthTests(unittest.TestCase):
             with self.subTest(rel=rel):
                 self.assertIn(".mise-version", _text(rel))
 
-        # A version in a workflow or the composite action is a second declaration, not a reference.
-        for rel in MISE_CONSUMERS[:2]:
+        # A version in the composite action is a second declaration, not a reference.
+        for rel in MISE_CONSUMERS[:1]:
             with self.subTest(rel=rel):
                 self.assertNotRegex(
                     _text(rel),

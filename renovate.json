@@ -3,7 +3,7 @@
   "extends": [
     "config:recommended"
   ],
-  "description": "Public fork of ai-job-search-dev/ai-job-search. Renovate only touches dependencies this fork owns: app/ and the dashboard workflows, the root requirements, the mise tools and the version files (.python-version, .mise-version). Upstream-owned files stay in ignorePaths and arrive through the upstream sync, so their dependencies (commitizen and CI's Python versions) are never bumped here. The mise binary is declared once in .mise-version, which both mise-action steps and scripts/session-setup.sh read. Runs monthly on America/Edmonton: one automerged non-major group, one reviewed major group, and a quarterly lock-file refresh, so a quiet month costs no CI. Branches are rebased only on conflict, not every time master moves.",
+  "description": "Public fork of ai-job-search-dev/ai-job-search. Renovate only touches dependencies this fork owns: app/ and the dashboard workflows, the root requirements, the mise tools and the version files (.python-version, .mise-version). Upstream-owned files stay in ignorePaths and arrive through the upstream sync, so their dependencies (commitizen and CI's Python versions) are never bumped here. The mise binary is declared once in .mise-version, which the mise-action step in the composite dashboard action and scripts/session-setup.sh read. Runs monthly on America/Edmonton: one automerged non-major group, one reviewed major group, and a quarterly lock-file refresh, so a quiet month costs no CI. Branches are rebased only on conflict, not every time master moves.",
   "platformAutomerge": false,
   "prHourlyLimit": 0,
   "schedule": [
@@ -133,7 +133,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The mise binary version is declared once in .mise-version; both mise-action steps and scripts/session-setup.sh read that file. Tools and checksums in app/mise.toml and app/mise.lock stay with Renovate's mise manager.",
+      "description": "The mise binary version is declared once in .mise-version; the mise-action step in the composite dashboard action and scripts/session-setup.sh read that file. Tools and checksums in app/mise.toml and app/mise.lock stay with Renovate's mise manager.",
       "managerFilePatterns": [
         "/(^|/)\\.mise-version$/"
       ],

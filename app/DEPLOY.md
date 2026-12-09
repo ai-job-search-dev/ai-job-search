@@ -57,7 +57,7 @@ The tasks that talk to Cloudflare read the settings from `app/.env` (or the envi
 
 Agent sandbox note: `mise run check` works with no secrets and no Cloudflare access, so an agent can verify any change. Everything else needs the token and outbound HTTPS to `api.cloudflare.com` (and the R2 endpoint for state). Do not hand an agent the token if it should not be able to apply, because the token itself can change Cloudflare; the `--confirm-apply` flag is a guard against accidents, not a permission boundary. In 1Password mode, give the sandbox `OP_VAULT_BOOTSTRAP` and its own read-only service account token as `OP_SERVICE_ACCOUNT_TOKEN`.
 
-Updating tools: Renovate bumps the tool versions in `mise.toml` and their checksums in `mise.lock` (via its mise manager), and the mise binary version in the root `.mise-version` (via a custom manager). Both mise-action steps and `scripts/session-setup.sh` read that one file, so a bump never has to edit a workflow. By hand: change a tool version in `mise.toml` and run `mise lock`, or edit `.mise-version`.
+Updating tools: Renovate bumps the tool versions in `mise.toml` and their checksums in `mise.lock` (via its mise manager), and the mise binary version in the root `.mise-version` (via a custom manager). The mise-action step in the composite action and `scripts/session-setup.sh` read that one file, so a bump never has to edit a workflow. By hand: change a tool version in `mise.toml` and run `mise lock`, or edit `.mise-version`.
 
 ## Environments and records operations
 

@@ -1,4 +1,4 @@
-# Checks and deploys the dashboard (app/ and the static site/ built by tools/build_report.py) with no buttons to press. Every command is a mise task (app/mise.toml) that also runs locally. One job, path-filtered, to keep Actions minutes low.
+# Checks and deploys the dashboard (app/ and the static site/ built by tools/build_report.py) with no buttons to press. Every command is a mise task (app/mise.toml) that also runs locally. One job, path-filtered, to keep Actions minutes low: the app checks (tofu fmt/validate, node tests) run here, on the inputs that can change them, rather than on every PR.
 # The steps live in the composite action .github/actions/dashboard. Any clone deploys with this same workflow, unchanged:
 # in a private repository it builds from that repo's own records (data-dir .); in a public one, from the sample data only.
 # A private repository gets this file, app/ and the action from fork syncs and adds nothing of its own but settings.
@@ -20,6 +20,8 @@ on:
       - "tools/html_report.py"
       - "tools/report_data.py"
       - "tracker/**"
+      - "mise.toml"
+      - ".mise-version"
       - ".github/workflows/deploy-dashboard.yml"
       - ".github/actions/dashboard/**"
   push:
@@ -32,6 +34,8 @@ on:
       - "tracker/**"
       - "job_search_tracker.csv"
       - "documents/applications/**/outcome.md"
+      - "mise.toml"
+      - ".mise-version"
       - ".github/workflows/deploy-dashboard.yml"
       - ".github/actions/dashboard/**"
   workflow_dispatch:

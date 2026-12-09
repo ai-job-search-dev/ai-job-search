@@ -5,7 +5,7 @@ For a fresh agent session (Claude cloud environment, Remote Control, dev box). O
 | Command | What it does |
 |---|---|
 | `bash scripts/session-setup.sh` | Installs mise if missing (version from `.mise-version`, sha256 from that release), then `mise run session:setup`: Python from `.python-version` with the hash-pinned `requirements-ci.txt` (into `.session/`), the dashboard's pinned tools from `app/mise.lock` (Node, OpenTofu, the 1Password CLI) and `npm ci`. Idempotent. |
-| `mise run check` | Everything dashboard CI checks without credentials: PII guard, Python unit tests for the dashboard files, dashboard fmt/validate/tests. |
+| `mise run check` | The no-credentials checks as one local task: PII guard, Python unit tests for the dashboard files, dashboard fmt/validate/tests. CI splits the same checks across `ci.yml` (PII guard, Python tests) and `deploy-dashboard.yml` (app). |
 | `mise run session:teardown` | Local dev only, run by hand: removes `.session/`, the `.terraform` caches, `app/dist`, pycache. Never touches secrets (`app/.env*`, tokens), OpenTofu state or the mise/uv caches. Cloud sessions need no teardown, the container is discarded. |
 
 ## Claude cloud environment
@@ -23,4 +23,4 @@ Allowed domains (most are covered by "Allow package managers"):
 
 ## Bumping mise
 
-The mise binary version is declared once in `.mise-version`, which Renovate bumps; both mise-action steps (in `dashboard-ci.yml` and the composite action) and this script read that file, and the sha256 is taken from that release. Nothing here needs editing on a bump.
+The mise binary version is declared once in `.mise-version`, which Renovate bumps; the mise-action step (in the composite dashboard action) and this script read that file, and the sha256 is taken from that release. Nothing here needs editing on a bump.

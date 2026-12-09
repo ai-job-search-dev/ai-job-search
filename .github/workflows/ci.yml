@@ -1,5 +1,6 @@
 # CI for the framework itself: LaTeX smoke compiles, skill/command lint,
-# CLI typechecks, and (upstream only) placeholder integrity.
+# the PII guard over every tracked file, CLI typechecks,
+# and (upstream only) placeholder integrity.
 #
 # Fork-friendly by design: forks personalize CLAUDE.md, the skill files, and
 # cv/main_example.tex via /setup, so the placeholder-integrity job and the
@@ -56,6 +57,10 @@ jobs:
       - name: Install pinned CI dependencies
         run: pip install --require-hashes -r requirements-ci.txt
       - run: python tools/lint_skills.py
+      - name: PII guard (every tracked file, maintainer deny list when configured)
+        env:
+          PII_DENYLIST: ${{ secrets.PII_DENYLIST }}
+        run: python tools/pii_guard.py --all
       - name: Framework version guard (upstream template only)
         if: github.repository == 'ai-job-search-dev/ai-job-search'
         run: python tools/check_framework_version.py

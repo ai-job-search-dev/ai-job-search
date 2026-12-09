@@ -82,7 +82,7 @@ runs:
 
     # Tools and tasks come from app/mise.toml (versions checksummed in mise.lock), so CI runs exactly what
     # `mise run <task>` runs on a dev box. See app/DEPLOY.md, "Local development".
-    # The mise binary version is declared once in .mise-version, shared with dashboard-ci.yml and
+    # The mise binary version is declared once in .mise-version, shared with
     # scripts/session-setup.sh; Renovate bumps that file, not this step.
     - name: Read pinned mise version
       id: mise-version

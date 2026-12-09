@@ -20,7 +20,7 @@ This repository is public-safe by design. It holds the method: code, templates, 
 | Where | What it checks |
 |---|---|
 | `pre-commit` and `commit-msg` hooks (`.githooks/`) | staged lines and the commit message, before a commit exists |
-| CI (`ci.yml` and `dashboard-ci.yml`, plus `pii-guard.yml` for the paths `ci.yml` skips) | every line and commit message a PR adds, plus every tracked file |
+| CI (`ci.yml` runs the guard over every tracked file, with the maintainer deny list when the secret is set; `pii-guard.yml` adds the added-lines and commit-message range check for the `cv/`, `cover_letters/` and `company_research/` paths) | every tracked file, plus every line and commit message a PR adds on those paths |
 | `mise run pii-scan` (from `app/`) or `python tools/pii_guard.py --all` | every tracked file, on demand |
 
 Enable the hooks once per clone: `python tools/pii_guard.py --install-hooks` (or `mise run pii-hooks`). Claude Code sessions enable them automatically through the `SessionStart` hook in `.claude/settings.json`.

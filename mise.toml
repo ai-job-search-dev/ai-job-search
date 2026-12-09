@@ -1,7 +1,7 @@
 # Repo-root tasks for agent sessions and dev boxes. Tool pins and the dashboard tasks live in app/mise.toml
 # (Node, OpenTofu, op; checksums in app/mise.lock); Python comes from uv with hashed requirements, as in CI.
 #   bash scripts/session-setup.sh     installs mise (version from .mise-version, checksummed) if missing, then runs session:setup
-#   mise run check                    everything CI checks without credentials
+#   mise run check                    the no-credentials checks CI splits across ci.yml and deploy-dashboard.yml, as one local task
 #   mise run session:teardown         local dev only: removes what setup created in the clone
 [tasks."session:setup"]
 description = "Prepare a fresh session: Python env (hash-pinned, same as CI) and the dashboard's tools and packages. Idempotent"
@@ -43,7 +43,7 @@ mods=$(ls tests/test_pii_guard.py tests/test_tracker*.py tests/test_build_report
 '''
 
 [tasks.check]
-description = "Everything dashboard-ci.yml checks without credentials: PII guard, Python unit tests, dashboard (tofu fmt/validate, node tests)"
+description = "PII guard, Python unit tests, dashboard (tofu fmt/validate, node tests): the checks CI splits across ci.yml (PII guard, Python tests) and deploy-dashboard.yml (app), run as one local task"
 depends = ["session:setup"]
 run = [
   ".session/py/bin/python tools/pii_guard.py --all",
