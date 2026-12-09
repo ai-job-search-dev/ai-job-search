@@ -573,6 +573,18 @@ class KvTests(ServerTestCase):
         with self.assertRaises(ValueError):
             kv_get(root, "company_research", "../escape")
 
+    def test_kv_store_file_backend_rapid_updates_advance_timestamp(self):
+        root = self.dir / "repo"
+        prev = kv_put(root, "gmail_sync", "cursor", {"step": 0})
+        for step in range(1, 11):
+            curr = kv_put(root, "gmail_sync", "cursor", {"step": step}, expect_updated_at=prev["updated_at"])
+            self.assertNotEqual(curr["updated_at"], prev["updated_at"])
+            self.assertGreater(curr["updated_at"], prev["updated_at"])
+            with self.assertRaises(RecordsError) as raised:
+                kv_put(root, "gmail_sync", "cursor", {"step": -1}, expect_updated_at=prev["updated_at"])
+            self.assertEqual(raised.exception.status, 409)
+            prev = curr
+
     def test_import_research_dir(self):
         research = self.dir / "research"
         research.mkdir()

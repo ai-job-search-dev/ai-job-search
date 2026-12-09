@@ -54,15 +54,20 @@ def _local_dir(root: Path, ns: str) -> Path:
     return root / ".records_kv" / ns
 
 
+def _format_ns_utc(mtime_ns: int) -> str:
+    sec, nsec = divmod(mtime_ns, 1_000_000_000)
+    moment = datetime.fromtimestamp(sec, tz=timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{nsec // 1_000_000:03d}Z"
+
+
 def _local_updated_at(path: Path):
     if not path.is_file():
         return None
     try:
-        stamp = path.stat().st_mtime
+        mtime_ns = path.stat().st_mtime_ns
     except OSError:
         return None
-    moment = datetime.fromtimestamp(stamp, tz=timezone.utc)
-    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+    return _format_ns_utc(mtime_ns)
 
 
 def _write_json_atomic(path: Path, value) -> None:
@@ -118,23 +123,34 @@ def kv_put(root: Path, ns: str, key: str, value, client=None, *, expect_updated_
             return client.put_kv(ns, key, value)
         return client.put_kv(ns, key, value, expect_updated_at=expect_updated_at)
     path = local_kv_path(Path(root), ns, key)
-    if expect_updated_at is not _UNSET:
-        current = _local_updated_at(path)
-        if expect_updated_at != current:
-            current_row = None
-            if path.is_file():
-                try:
-                    current_value = json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    current_value = None
-                current_row = {"ns": ns, "key": key, "value": current_value, "updated_at": current}
-            raise RecordsError(
-                "KV entry changed concurrently.",
-                status=409,
-                error="conflict",
-                payload={"error": "conflict", "message": "KV entry changed concurrently.", "current": current_row},
-            )
+    prev_ns = None
+    prev_updated = None
+    if path.is_file():
+        try:
+            prev_ns = path.stat().st_mtime_ns
+            prev_updated = _format_ns_utc(prev_ns)
+        except OSError:
+            prev_ns = None
+            prev_updated = None
+    if expect_updated_at is not _UNSET and expect_updated_at != prev_updated:
+        current_row = None
+        if path.is_file():
+            try:
+                current_value = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                current_value = None
+            current_row = {"ns": ns, "key": key, "value": current_value, "updated_at": prev_updated}
+        raise RecordsError(
+            "KV entry changed concurrently.",
+            status=409,
+            error="conflict",
+            payload={"error": "conflict", "message": "KV entry changed concurrently.", "current": current_row},
+        )
     _write_json_atomic(path, value)
+    if prev_updated is not None and _local_updated_at(path) == prev_updated:
+        st = path.stat()
+        next_ns = ((max(st.st_mtime_ns, prev_ns or 0) // 1_000_000) + 1) * 1_000_000
+        os.utime(path, ns=(st.st_atime_ns, next_ns))
     return {"ok": True, "ns": ns, "key": key, "value": copy.deepcopy(value), "updated_at": _local_updated_at(path)}
 
 
