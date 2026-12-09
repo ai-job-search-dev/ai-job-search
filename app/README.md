@@ -13,7 +13,7 @@ A read-only dashboard of the job search: found, checked, drafted, applied, repli
 1. **Cloudflare Access** is the front door: a self-hosted application on your hostname with an allow policy for your emails. Nothing is served to anyone else.
 2. `workers_dev` and preview URLs are off, so there is no unauthenticated URL. After every apply the deploy checks that an anonymous request is blocked and fails the run if it is not.
 3. The site is static: no scripts talk to a backend, and the records leave the repo only as the built pages behind Access.
-4. No secrets are stored in the repo. Deploy credentials are plain environment variables (GitHub Actions secrets in CI), or are read from a 1Password vault at run time when `OP_VAULT` is set (`op run --env-file app/1password.env`).
+4. No secrets are stored in the repo. Deploy credentials are plain environment variables (GitHub Actions secrets in CI), or are read from a 1Password vault at run time when `OP_VAULT_BOOTSTRAP` is set (`op run --env-file app/1password.env`).
 5. The public fork never deploys: it validates, and publishes a demo from sample data to GitHub Pages.
 
 ## Deploy

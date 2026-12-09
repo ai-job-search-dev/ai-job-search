@@ -43,17 +43,30 @@ Keep these in the harness's secret store or a local, git-ignored file. Never com
 
 ### 1Password Families
 
-Store the service token in one vault and give the harness a read-only service account scoped to that vault:
+Keep the consumer credentials in their own vault, never in the deploy vault (`OP_VAULT_BOOTSTRAP`, default
+`ai-job-search-bootstrap`), so an agent can never read the Cloudflare deploy token. `OP_VAULT_APP` names it
+(default `ai-job-search`). After each apply, `cd app && mise run records-credentials` writes its one API Credential
+item, `ai-job-search-records`, from the OpenTofu outputs and Cloudflare (creating the vault if it is missing):
+
+| Field | Value | Exported as |
+| --- | --- | --- |
+| `hostname` | the dashboard hostname | `RECORDS_URL` (`https://` added) |
+| `username` | the Access service token client ID | `CF_ACCESS_CLIENT_ID` |
+| `credential` | the Access service token client secret | `CF_ACCESS_CLIENT_SECRET` |
+| `valid from`, `expires` | the service token's dates | not exported |
+
+Give the harness a read-only service account scoped to that vault only
+(`op service-account create <name> --vault <vault>:read_items --raw`), then resolve once per session:
 
 ```bash
-export OP_VAULT=<vault>
+export OP_VAULT_APP=<vault>   # optional; default ai-job-search
 export OP_SERVICE_ACCOUNT_TOKEN=<read-only service-account-token>
-# Resolve once per session, then export the values the harness uses:
-eval "$(scripts/session-setup.sh)"
+bash scripts/records-env.sh   # writes .session/records-env (git-ignored, mode 600)
+. .session/records-env        # exports RECORDS_URL, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
 ```
 
-`scripts/session-setup.sh` reads the vault once and exports `RECORDS_URL`, `CF_ACCESS_CLIENT_ID` and
-`CF_ACCESS_CLIENT_SECRET` for the session. Never call `op read` per tool call: the Families plan allows 1,000
+`scripts/session-setup.sh` runs `scripts/records-env.sh` for you. A repository with its own session setup sources it
+instead: `. scripts/records-env.sh && resolve_records_env "$root"`. It reads the item once. Never call `op read` per tool call: the Families plan allows 1,000
 service-account reads per day across the whole account, and a busy agent can exhaust that.
 
 ### Remote and cloud harnesses
@@ -175,15 +188,15 @@ cd app && mise run seed-demo
 
 `seed-demo` is idempotent for events (it imports only into an empty log) and always regenerates and publishes the report. Never run it against `prd`.
 
-### 3. Read the service token once
+### 3. Store the service token for consumers
 
 ```bash
-tofu -chdir=infra output -raw service_token_client_id
-tofu -chdir=infra output -raw service_token_client_secret
+cd app && mise run records-credentials-stg   # prd: mise run records-credentials
 ```
 
-Store the secret in 1Password (concealed field) and inject it into harnesses as `CF_ACCESS_CLIENT_SECRET`. Never paste
-it into a chat, a log or a tracked file.
+It reads the service token from the encrypted OpenTofu state and writes the API Credential item `ai-job-search-records`
+to the app vault `OP_VAULT_APP` (see "1Password Families" above). Harnesses then get `CF_ACCESS_CLIENT_SECRET` from
+`scripts/records-env.sh`. Never paste the secret into a chat, a log or a tracked file.
 
 ### 4. Check health
 

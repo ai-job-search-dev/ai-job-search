@@ -8,12 +8,12 @@ experimental = true
 task.output = "interleave"  # no [task] prefixes, so GitHub ::error annotations and logs read the same as locally
 
 [env]
-_.file = [".env", ".env.local"]   # git-ignored; `mise run setup` writes OP_VAULT here for 1Password mode. Real environment variables win
+_.file = [".env", ".env.local"]   # git-ignored; `mise run setup` writes OP_VAULT_BOOTSTRAP here for 1Password mode. Real environment variables win
 
 [tools]
 node = "26.13.1"
 opentofu = "1.13.9"        # same as CI; wrangler is pinned in package.json / package-lock.json
-# 1Password CLI for 1Password mode (OP_VAULT set): op run --env-file 1password.env. Installed only from mise.lock checksums.
+# 1Password CLI for 1Password mode (OP_VAULT_BOOTSTRAP set): op run --env-file 1password.env. Installed only from mise.lock checksums.
 "aqua:1password/cli" = "2.42.0"
 
 # --- offline: no credentials, no Cloudflare. `install` and the first `validate` download packages once. -------------
@@ -73,11 +73,11 @@ run = "python3 tools/pii_guard.py --install-hooks"
 # --- bootstrap: run once on a fresh deployment, before anything else -----------------------------------------------
 
 [tasks.setup]
-description = "Bootstrap: store the settings as GitHub secrets (env) or in a 1Password vault (1password, sets OP_VAULT); switching removes the other source. Asks for anything not given"
+description = "Bootstrap: store the settings as GitHub secrets (env) or in a 1Password vault (1password, sets OP_VAULT_BOOTSTRAP); switching removes the other source. Asks for anything not given"
 dir = "{{config_root}}"
 usage = '''
 flag "--source <source>" help="env (plain variables; GitHub secrets in CI) or 1password (a 1Password vault)"
-flag "--vault <vault>" help="1Password vault (1password only; default ai-job-search, created if missing)"
+flag "--vault <vault>" help="1Password vault for the deploy secrets (1password only; default ai-job-search-bootstrap, created if missing)"
 flag "--keep-service-account" help="1password only: do not create a new CI service account (re-runs)"
 flag "--token-item <item>" help="1password only: adopt an existing API Credential item (name or ID) holding the token; it is renamed ai-job-search-cloudflare-api-token"
 flag "--hostname <hostname>" help="Dashboard hostname on a Cloudflare zone"
@@ -88,7 +88,7 @@ flag "--repo <repo>" help="owner/name (default: this clone's repo)"
 run = "bash scripts/setup.sh"
 
 # --- read-only against Cloudflare: need the settings (see `settings` below) ---------------------------------------
-# Every task below runs through deploy/with-settings.mjs: plain env, or `op run --env-file 1password.env` when OP_VAULT is set.
+# Every task below runs through deploy/with-settings.mjs: plain env, or `op run --env-file 1password.env` when OP_VAULT_BOOTSTRAP is set.
 
 [tasks.preflight-names]
 description = "Preflight 1 (same as CI): names every missing or invalid setting and where to set it. No network"
@@ -142,6 +142,16 @@ fi
 node deploy/with-settings.mjs node deploy/deploy.mjs
 node deploy/with-settings.mjs node deploy/deploy.mjs --apply
 '''
+
+[tasks.records-credentials]
+description = "After apply: store the records API consumer credentials (Access service token, hostname, dates) as the API Credential item ai-job-search-records in the 1Password vault OP_VAULT_APP (default ai-job-search, created if missing)"
+depends = ["install"]
+run = "node deploy/with-settings.mjs node deploy/deploy.mjs --records-credentials"
+
+[tasks.records-credentials-stg]
+description = "Same as records-credentials, for the stg environment"
+depends = ["install"]
+run = "node deploy/with-settings.mjs node deploy/deploy.mjs --records-credentials --env stg"
 
 [tasks.apply-stg]
 description = "Plan, then apply that plan to the stg environment. Refuses without --confirm-apply"

@@ -40,4 +40,6 @@ fi
 
 cd "$root"
 for f in "$root/mise.toml" "$root/app/mise.toml"; do mise trust --quiet "$f"; done
+# Records API credentials for this session (a no-op unless OP_SERVICE_ACCOUNT_TOKEN is set): .session/records-env.
+. "$root/scripts/records-env.sh" && resolve_records_env "$root" || true
 exec mise run session:setup

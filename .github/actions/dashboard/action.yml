@@ -20,7 +20,7 @@ inputs:
     description: "'true' to also run tofu fmt/validate and the node tests (this repo's own CI does; a data repo need not)."
     default: "false"
   op-vault:
-    description: 1Password vault name; set means settings come from 1Password (OP_VAULT).
+    description: 1Password vault name; set means settings come from 1Password (OP_VAULT_BOOTSTRAP).
     default: ""
   op-service-account-token:
     description: 1Password service account token (only with op-vault).
@@ -131,7 +131,7 @@ runs:
       working-directory: ${{ steps.where.outputs.root }}/app
       env:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.where.outputs.root }}/app
-        OP_VAULT: ${{ inputs.op-vault }}
+        OP_VAULT_BOOTSTRAP: ${{ inputs.op-vault }}
         OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-vault != '' && inputs.op-service-account-token || '' }}
         CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare-api-token }}
         TF_ENCRYPTION: ${{ inputs.tf-encryption }}
@@ -149,7 +149,7 @@ runs:
       working-directory: ${{ steps.where.outputs.root }}/app
       env:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.where.outputs.root }}/app
-        OP_VAULT: ${{ inputs.op-vault }}
+        OP_VAULT_BOOTSTRAP: ${{ inputs.op-vault }}
         OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-vault != '' && inputs.op-service-account-token || '' }}
         CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare-api-token }}
         TF_ENCRYPTION: ${{ inputs.tf-encryption }}
@@ -168,7 +168,7 @@ runs:
       working-directory: ${{ steps.where.outputs.root }}/app
       env:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.where.outputs.root }}/app
-        OP_VAULT: ${{ inputs.op-vault }}
+        OP_VAULT_BOOTSTRAP: ${{ inputs.op-vault }}
         OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-vault != '' && inputs.op-service-account-token || '' }}
         CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare-api-token }}
         TF_ENCRYPTION: ${{ inputs.tf-encryption }}

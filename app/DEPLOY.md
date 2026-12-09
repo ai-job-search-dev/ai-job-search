@@ -17,7 +17,7 @@ Safeguards: apply refuses any plan that deletes or replaces a resource, the depl
 ## Set up (any starting point)
 
 1. **Token.** Open [this pre-filled link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=ai-job-search-dashboard-deploy). It fills eight of the nine permissions in the table below; add **Account, Access: Service Tokens, Edit** by hand (no link key for it is documented, and Cloudflare silently drops keys it does not recognize). Check all nine are listed, Continue, Create Token, copy it.
-2. **Settings (once per deployment).** `cd app && mise install && mise run setup` (flags: `--source env|1password --vault V --hostname H --emails E`; anything missing is asked, secrets hidden). `env` stores the settings as GitHub secrets; `1password` stores them in a vault and sets `OP_VAULT`. Either way setup also generates the OpenTofu state encryption key, and switching later with another run removes the old source. Details: [Secrets Management](docs/design/secrets-management.md).
+2. **Settings (once per deployment).** `cd app && mise install && mise run setup` (flags: `--source env|1password --vault V --hostname H --emails E`; anything missing is asked, secrets hidden). `env` stores the settings as GitHub secrets; `1password` stores them in a vault and sets `OP_VAULT_BOOTSTRAP`. Either way setup also generates the OpenTofu state encryption key, and switching later with another run removes the old source. Details: [Secrets Management](docs/design/secrets-management.md).
 
    Setup also adds a guest sign-in alias `job-search-guest@<your zone>` (zone looked up from the hostname; change the part before the `@` with `--guest-local`, or pass an empty value to skip). Access emails a one-time PIN to allowed addresses, so add a Cloudflare Email Routing route (domain, Email, Email Routing, Routes) forwarding the alias to your inbox; you pass the PIN on.
 3. **Turn deploys on.** Set the repository variable `DASHBOARD_DEPLOY` to `true`, then open a PR (or run *Dashboard* manually, mode `plan`). If anything is missing or the token lacks a permission, the run fails with a list naming each item and a link to where to set it; fix and re-run. When it is green, read the plan, then merge (with auto-apply on) or run mode `apply`.
@@ -56,7 +56,7 @@ mise trust && mise install
 mise run check                    # tofu fmt + validate + unit tests: no credentials, no Cloudflare
 ```
 
-The tasks that talk to Cloudflare read the settings from `app/.env` (or the environment), or from 1Password when `OP_VAULT` is set; see [Secrets Management](docs/design/secrets-management.md). Values are never printed. The plan and apply tasks build `dist/entry.js` themselves with `npm run bundle` (wrangler dry run), so no site build is needed first; `mise run site` still builds the static report used by the public demo.
+The tasks that talk to Cloudflare read the settings from `app/.env` (or the environment), or from 1Password when `OP_VAULT_BOOTSTRAP` is set; see [Secrets Management](docs/design/secrets-management.md). Values are never printed. The plan and apply tasks build `dist/entry.js` themselves with `npm run bundle` (wrangler dry run), so no site build is needed first; `mise run site` still builds the static report used by the public demo.
 
 | Task | Same as CI step | Needs | Changes anything? |
 | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ The tasks that talk to Cloudflare read the settings from `app/.env` (or the envi
 | `mise run apply --confirm-apply` | manual `apply` / auto-apply | same | **Yes.** Refuses without the flag. Plan, then apply |
 | `mise run plan-stg` / `plan-save-stg` / `apply-stg --confirm-apply` | same, for the `stg` environment | same | Same as their `prd` counterparts, in separate state |
 
-Agent sandbox note: `mise run check` works with no secrets and no Cloudflare access, so an agent can verify any change. Everything else needs the token and outbound HTTPS to `api.cloudflare.com` (and the R2 endpoint for state). Do not hand an agent the token if it should not be able to apply, because the token itself can change Cloudflare; the `--confirm-apply` flag is a guard against accidents, not a permission boundary. In 1Password mode, give the sandbox `OP_VAULT` and its own read-only service account token as `OP_SERVICE_ACCOUNT_TOKEN`.
+Agent sandbox note: `mise run check` works with no secrets and no Cloudflare access, so an agent can verify any change. Everything else needs the token and outbound HTTPS to `api.cloudflare.com` (and the R2 endpoint for state). Do not hand an agent the token if it should not be able to apply, because the token itself can change Cloudflare; the `--confirm-apply` flag is a guard against accidents, not a permission boundary. In 1Password mode, give the sandbox `OP_VAULT_BOOTSTRAP` and its own read-only service account token as `OP_SERVICE_ACCOUNT_TOKEN`.
 
 Updating tools: Renovate bumps the tool versions in `mise.toml` and their checksums in `mise.lock` (via its mise manager), and the mise binary version in the root `.mise-version` (via a custom manager). Both mise-action steps and `scripts/session-setup.sh` read that one file, so a bump never has to edit a workflow. By hand: change a tool version in `mise.toml` and run `mise lock`, or edit `.mise-version`.
 
@@ -86,18 +86,17 @@ mise run apply-stg --confirm-apply       # plan, then apply that plan
 # Apply the records schema to the stg D1 database (needs a D1-capable token):
 npx wrangler d1 migrations apply job-search-data-stg --remote
 
-# Read the outputs once and store the secret somewhere safe (1Password), never in the repo:
-tofu -chdir=infra output -raw service_token_client_id
-tofu -chdir=infra output -raw service_token_client_secret
+# Store the records API consumer credentials (service token, hostname, dates) in the app vault OP_VAULT_APP:
+mise run records-credentials-stg
 ```
 
-The service-token secret is sensitive: pipe it straight into 1Password (`op item edit ...`) or an environment variable, and remember that 1Password Families allows 1,000 service-account reads per day across the account (read once per session, never per tool call). Setup for harnesses, spikes S1-S4, D1 restore drills and the assumption register: [docs/records.md](../docs/records.md).
+`records-credentials` (prd) and `records-credentials-stg` read the service token from the encrypted state and write the API Credential item `ai-job-search-records` to the 1Password vault `OP_VAULT_APP` (default `ai-job-search`, created if missing; it must differ from `OP_VAULT_BOOTSTRAP`). The secret never prints. Remember that 1Password Families allows 1,000 service-account reads per day across the account (read once per session, never per tool call). Setup for harnesses, spikes S1-S4, D1 restore drills and the assumption register: [docs/records.md](../docs/records.md).
 
 ### Daily D1 backups (prd)
 
 In `prd` (or wherever `enable_backups` is true) OpenTofu also creates the `job-search-backups-prd` R2 bucket with a 30-day lifecycle on `backups/` objects, and the scheduled Workflow `job-search-d1-backup-prd` (cron `0 4 * * *`, 04:00 UTC). Each run exports the D1 database through the Cloudflare API, stores the SQL dump at `backups/YYYY-MM-DD.sql` with its SHA-256 in the object metadata, and records the result where `GET /api/backup-status` reads it.
 
-The Workflow needs an **export-only** Cloudflare API token (D1 database export/read for the account; no edit, no other products). Store it as the optional secret `CLOUDFLARE_D1_EXPORT_TOKEN` (a GitHub secret in CI, or a field of the 1Password item in `OP_VAULT` mode); `deploy.mjs` forwards it to OpenTofu as `TF_VAR_d1_export_token` and never logs it. When it is unset the bucket, lifecycle and Workflow are still created, but the Worker has no `CF_D1_EXPORT_TOKEN` binding and each scheduled run fails loudly until the token is set and the stack is re-applied. Off-site copying of the dumps (TrueNAS Cloud Sync) is documented in [docs/records.md](../docs/records.md).
+The Workflow needs an **export-only** Cloudflare API token (D1 database export/read for the account; no edit, no other products). Store it as the optional secret `CLOUDFLARE_D1_EXPORT_TOKEN` (a GitHub secret in CI, or a field of the 1Password item in `OP_VAULT_BOOTSTRAP` mode); `deploy.mjs` forwards it to OpenTofu as `TF_VAR_d1_export_token` and never logs it. When it is unset the bucket, lifecycle and Workflow are still created, but the Worker has no `CF_D1_EXPORT_TOKEN` binding and each scheduled run fails loudly until the token is set and the stack is re-applied. Off-site copying of the dumps (TrueNAS Cloud Sync) is documented in [docs/records.md](../docs/records.md).
 
 ## Which scenario am I in?
 

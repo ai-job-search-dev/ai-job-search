@@ -12,12 +12,12 @@ One way to configure and run the dashboard deploy that behaves the same on a wor
 
 Every command is a `mise run <task>`. Every task that needs settings runs through `app/deploy/with-settings.mjs`, which applies one rule:
 
-| `OP_VAULT` | Settings come from | How |
+| `OP_VAULT_BOOTSTRAP` | Settings come from | How |
 |---|---|---|
 | unset | plain environment variables (GitHub secrets in CI, `app/.env` locally) | the command runs as is |
-| set | the 1Password vault `OP_VAULT` | `op run --env-file app/1password.env -- <command>` |
+| set | the 1Password vault `OP_VAULT_BOOTSTRAP` | `op run --env-file app/1password.env -- <command>` |
 
-Both sources at once is an error, never a silent choice. If `OP_VAULT` is set and any Cloudflare setting also arrives from GitHub secrets, `app/.env` or the environment, the loader stops and the preflight names each leftover. `mise run setup --source <env|1password>` removes the other source when it switches, in GitHub and in `app/.env`, so a removed `OP_VAULT` cannot fall back to stale secrets.
+Both sources at once is an error, never a silent choice. If `OP_VAULT_BOOTSTRAP` is set and any Cloudflare setting also arrives from GitHub secrets, `app/.env` or the environment, the loader stops and the preflight names each leftover. `mise run setup --source <env|1password>` removes the other source when it switches, in GitHub and in `app/.env`, so a removed `OP_VAULT_BOOTSTRAP` cannot fall back to stale secrets.
 
 ## Settings
 
@@ -41,7 +41,7 @@ mise install
 mise run setup --source env
 ```
 
-Setup prompts for the three Cloudflare settings and stores them as GitHub secrets, and generates the state encryption key (GitHub secret and `app/.env`). It also removes the `OP_VAULT` variable, its `.env` line and the `OP_SERVICE_ACCOUNT_TOKEN` secret if they exist.
+Setup prompts for the three Cloudflare settings and stores them as GitHub secrets, and generates the state encryption key (GitHub secret and `app/.env`). It also removes the `OP_VAULT_BOOTSTRAP` variable, its `.env` line and the `OP_SERVICE_ACCOUNT_TOKEN` secret if they exist.
 
 ### Where each setting lives
 
@@ -80,7 +80,7 @@ mise run setup --source 1password
 
 Setup:
 
-1. Creates the vault (default `ai-job-search`) if it's missing.
+1. Creates the deploy vault `OP_VAULT_BOOTSTRAP` (default `ai-job-search-bootstrap`) if it's missing. It holds only the deploy secrets. The records API's consumer credentials live in the app vault `OP_VAULT_APP` (default `ai-job-search`), written after an apply by `mise run records-credentials` and read by agents through `scripts/records-env.sh` ([docs/records.md](../../../docs/records.md)).
 2. Creates three items, so each secret has the item type that fits it:
 
    | Item | Type | Fields | On re-run |
@@ -91,7 +91,7 @@ Setup:
 
    `--token-item <name or ID>` adopts an API Credential item you already made for the token by renaming it. Re-runs read the token, hostname and emails from the items, so they ask only for what is missing.
 3. Creates a CI service account with read and write on that vault, and stores its token as the GitHub secret `OP_SERVICE_ACCOUNT_TOKEN` (skip with `--keep-service-account`).
-4. Sets `OP_VAULT` as a repository variable and in `app/.env`.
+4. Sets `OP_VAULT_BOOTSTRAP` as a repository variable and in `app/.env`.
 5. Deletes the three Cloudflare GitHub secrets, `TF_ENCRYPTION` and their `app/.env` lines (an existing key is moved into the item first).
 
 Re-run with `--keep-service-account` to change settings without a new service account. Check with `mise run settings`, then `mise run preflight`. To add a setting, add the field to the item and a line to `app/1password.env`.
@@ -100,17 +100,17 @@ Re-run with `--keep-service-account` to change settings without a new service ac
 
 | Where | Set once | Set by |
 |---|---|---|
-| Workstation | `OP_VAULT` in `app/.env`; desktop app CLI integration on (no token on disk) | `mise run setup` / you |
-| CI | variable `OP_VAULT`, secret `OP_SERVICE_ACCOUNT_TOKEN` (vault read + write) | `mise run setup` |
-| Agent sandbox | `OP_VAULT` and its own read-only `OP_SERVICE_ACCOUNT_TOKEN` | you, once: `op service-account create ai-job-search-sandbox --vault ai-job-search:read_items --raw`. It can plan, and cannot store anything |
+| Workstation | `OP_VAULT_BOOTSTRAP` in `app/.env`; desktop app CLI integration on (no token on disk) | `mise run setup` / you |
+| CI | variable `OP_VAULT_BOOTSTRAP`, secret `OP_SERVICE_ACCOUNT_TOKEN` (vault read + write) | `mise run setup` |
+| Agent sandbox | `OP_VAULT_BOOTSTRAP` and its own read-only `OP_SERVICE_ACCOUNT_TOKEN` | you, once: `op service-account create ai-job-search-sandbox --vault ai-job-search-bootstrap:read_items --raw`. It can plan, and cannot store anything |
 
 The values themselves live only in the vault. `app/1password.env` is committed and holds references, with no values and no vault name:
 
 ```sh
-CLOUDFLARE_API_TOKEN=op://${OP_VAULT}/ai-job-search-cloudflare-api-token/credential
-CLOUDFLARE_HOSTNAME=op://${OP_VAULT}/ai-job-search-deploy-settings/hostname
-CLOUDFLARE_ACCESS_ALLOWED_EMAILS=op://${OP_VAULT}/ai-job-search-deploy-settings/allowed_emails
-TF_ENCRYPTION=op://${OP_VAULT}/ai-job-search-tf-encryption/password
+CLOUDFLARE_API_TOKEN=op://${OP_VAULT_BOOTSTRAP}/ai-job-search-cloudflare-api-token/credential
+CLOUDFLARE_HOSTNAME=op://${OP_VAULT_BOOTSTRAP}/ai-job-search-deploy-settings/hostname
+CLOUDFLARE_ACCESS_ALLOWED_EMAILS=op://${OP_VAULT_BOOTSTRAP}/ai-job-search-deploy-settings/allowed_emails
+TF_ENCRYPTION=op://${OP_VAULT_BOOTSTRAP}/ai-job-search-tf-encryption/password
 ```
 
 Values exist only in the child process, and `op` masks them in output. In GitHub Actions the deploy also masks the hostname and each email.
@@ -126,10 +126,10 @@ flowchart LR
   end
   subgraph SAME["Identical everywhere"]
     MISE["mise run task<br/>tools pinned + checksummed in mise.lock<br/>(node, OpenTofu, op)"]
-    LOAD["with-settings.mjs<br/>OP_VAULT set? op run : plain env"]
+    LOAD["with-settings.mjs<br/>OP_VAULT_BOOTSTRAP set? op run : plain env"]
     TOOLS["tofu / wrangler / tests"]
   end
-  subgraph OP["1Password vault (OP_VAULT)"]
+  subgraph OP["1Password vault (OP_VAULT_BOOTSTRAP)"]
     TOK["API Credential ai-job-search-cloudflare-api-token<br/>token, valid from, expires"]
     ITEM["Secure Note ai-job-search-deploy-settings<br/>hostname, emails"]
     TFE["Password ai-job-search-tf-encryption<br/>TF_ENCRYPTION (JSON, concealed)"]
@@ -152,7 +152,7 @@ flowchart LR
 ### Open risks
 
 - **Service accounts on Families:** expected to work on 1Password Families. The first `mise run setup --source 1password` confirms it.
-- **Not yet run live:** `op run --env-file` with `${OP_VAULT}` in references, and CI masking of individual emails. The first PR plan run after setup exercises both.
+- **Not yet run live:** `op run --env-file` with `${OP_VAULT_BOOTSTRAP}` in references, and CI masking of individual emails. The first PR plan run after setup exercises both.
 
 </details>
 
@@ -162,7 +162,7 @@ flowchart LR
 |---|---|---|
 | A vault item plus a committed reference file | Setup creates the item from prompts, so there are no app-only steps. Adding a setting is a reviewed one-line change. | **1Password Environments.** Service accounts only read them, and they are edited in the desktop app, so generated secrets would still need a vault, giving two places. Service-account access to an Environment is fixed at creation, and the tooling is still in flux. |
 | One item per secret, each of the matching type | The token is an API Credential, so 1Password shows its validity dates; the state key is a secret, so it is the concealed password of its own Password item, never replaced, so re-running setup cannot lose it; the hostname and emails are plain settings. | One item holding all four as concealed fields. |
-| `OP_VAULT` is the switch | One variable instead of two. The mixed-source rule covers the risk a separate switch was meant to cover. | A separate source-selector variable. |
+| `OP_VAULT_BOOTSTRAP` is the switch | One variable instead of two. The mixed-source rule covers the risk a separate switch was meant to cover. | A separate source-selector variable. |
 | `op` installed by mise from `mise.lock` (checksums) | The same binary on every machine, with no ad-hoc download in CI. Renovate tracks it through a custom datasource on 1Password's update feed. | `1password/load-secrets-action`, which only works in CI. |
 | State and plan encryption via `TF_ENCRYPTION`, in both methods | R2 has no customer-managed keys or object versioning, so the state is encrypted client-side. It is an environment variable, so there is no code change. | Unencrypted state in R2. |
 | One CI service account (vault read + write) | The preflight token check needs edit permissions, so a read-only plan identity needs a second item or vault. | Separate plan and apply identities, deferred. |

@@ -61,16 +61,16 @@ jobs:
       # DASHBOARD_DEPLOY must be "true" for anything beyond the checks. Forks and Dependabot get no secrets: they run the checks only. So does a repo with no deploy settings at all
       # (Cloudflare not set up yet, or someone using the repo without it): checks pass, and the job summary says how to
       # turn deploys on. Any setting present, or a manual run, goes on to the preflight, which names what is missing.
-      # Settings source, the same rule the mise tasks follow locally: repository variable OP_VAULT set means 1Password
+      # Settings source, the same rule the mise tasks follow locally: repository variable OP_VAULT_BOOTSTRAP set means 1Password
       # (every task runs under `op run --env-file app/1password.env`, signed in as the service account in
       # OP_SERVICE_ACCOUNT_TOKEN); unset means the GitHub secrets below. Both at once fails the preflight by name, so the
       # secrets are always passed through. `op` comes from app/mise.lock (checksummed), as on a dev box.
       - uses: ./.github/actions/dashboard
         with:
-          cloud: ${{ vars.DASHBOARD_DEPLOY == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.event_name == 'workflow_dispatch' || vars.OP_VAULT != '' || secrets.CLOUDFLARE_API_TOKEN != '' || secrets.CLOUDFLARE_HOSTNAME != '' || vars.CLOUDFLARE_HOSTNAME != '' || secrets.CLOUDFLARE_ACCESS_ALLOWED_EMAILS != '' || vars.CLOUDFLARE_ACCESS_ALLOWED_EMAILS != '') }}
+          cloud: ${{ vars.DASHBOARD_DEPLOY == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.event_name == 'workflow_dispatch' || vars.OP_VAULT_BOOTSTRAP != '' || secrets.CLOUDFLARE_API_TOKEN != '' || secrets.CLOUDFLARE_HOSTNAME != '' || vars.CLOUDFLARE_HOSTNAME != '' || secrets.CLOUDFLARE_ACCESS_ALLOWED_EMAILS != '' || vars.CLOUDFLARE_ACCESS_ALLOWED_EMAILS != '') }}
           mode: ${{ github.event_name == 'pull_request' && 'dry-run' || github.event_name == 'workflow_dispatch' && inputs.mode || (vars.DEPLOY_AUTO_APPLY == 'true' && 'apply' || 'plan') }}
           checks: "true"
-          op-vault: ${{ vars.OP_VAULT }}
+          op-vault: ${{ vars.OP_VAULT_BOOTSTRAP }}
           op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           tf-encryption: ${{ secrets.TF_ENCRYPTION }}

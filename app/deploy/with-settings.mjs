@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Runs a command with the dashboard deploy settings in its environment. Every mise task that needs settings goes through
-// this file, on a dev box, in an agent sandbox and in CI alike. OP_VAULT decides the source (environment, app/.env or
+// this file, on a dev box, in an agent sandbox and in CI alike. OP_VAULT_BOOTSTRAP decides the source (environment, app/.env or
 // app/.env.local; a repository variable in CI):
 //   unset: plain environment variables, filled in from app/.env or app/.env.local (git-ignored) for names that are not
 //          already set. No 1Password needed.
 //   set:   `op run --env-file 1password.env -- <command>`: the committed reference file names fields in the item
 //          ai-job-search in that vault. `op` signs in with the 1Password desktop app on a workstation, or
 //          OP_SERVICE_ACCOUNT_TOKEN (a service account) in a sandbox or CI. Values never touch disk; op masks them.
-// Both at once is an error, never a silent choice: with OP_VAULT set, the Cloudflare names must not also be set.
+// Both at once is an error, never a silent choice: with OP_VAULT_BOOTSTRAP set, the Cloudflare names must not also be set.
 //   node deploy/with-settings.mjs --show                     # which source and which names are set
 //   node deploy/with-settings.mjs <command> [args]  # run a command with the settings
 import { existsSync, readFileSync } from "node:fs";
@@ -36,16 +36,16 @@ export function parseDotenv(text) {
 export function resolveSettings(env, dotenv, { hasOp }) {
   const merged = { ...dotenv, ...env }; // a real environment variable wins over .env / .env.local
   const child = { ...merged };
-  if (merged.OP_VAULT) {
-    // Mixed sources are refused: these would be silently overridden here, or silently used if OP_VAULT went missing.
+  if (merged.OP_VAULT_BOOTSTRAP) {
+    // Mixed sources are refused: these would be silently overridden here, or silently used if OP_VAULT_BOOTSTRAP went missing.
     const both = [...NAMES, "TF_ENCRYPTION"].filter((n) => merged[n]);
-    if (both.length) return { child, error: `OP_VAULT is set (1Password), but ${both.join(", ")} ${both.length > 1 ? "are" : "is"} also set (GitHub secrets, app/.env or the environment). Delete ${both.length > 1 ? "them" : "it"}, or unset OP_VAULT to use plain variables. \`mise run setup\` switches cleanly.` };
-    if (!hasOp) return { error: "OP_VAULT is set but the 1Password CLI (`op`) is missing. Run `mise install` (it installs the pinned, checksummed op)." };
+    if (both.length) return { child, error: `OP_VAULT_BOOTSTRAP is set (1Password), but ${both.join(", ")} ${both.length > 1 ? "are" : "is"} also set (GitHub secrets, app/.env or the environment). Delete ${both.length > 1 ? "them" : "it"}, or unset OP_VAULT_BOOTSTRAP to use plain variables. \`mise run setup\` switches cleanly.` };
+    if (!hasOp) return { error: "OP_VAULT_BOOTSTRAP is set but the 1Password CLI (`op`) is missing. Run `mise install` (it installs the pinned, checksummed op)." };
     const files = [ENV_FILE];
-    return { source: `1Password vault ${merged.OP_VAULT} (op run --env-file ${files.join(" --env-file ")})`, child, viaOp: true, files, set: NAMES.map((n) => [n, true]) };
+    return { source: `1Password vault ${merged.OP_VAULT_BOOTSTRAP} (op run --env-file ${files.join(" --env-file ")})`, child, viaOp: true, files, set: NAMES.map((n) => [n, true]) };
   }
   const fromFile = NAMES.some((n) => dotenv[n] && !env[n]);
-  const label = fromFile ? "environment + app/.env or app/.env.local (OP_VAULT not set)" : "environment variables (OP_VAULT not set)";
+  const label = fromFile ? "environment + app/.env or app/.env.local (OP_VAULT_BOOTSTRAP not set)" : "environment variables (OP_VAULT_BOOTSTRAP not set)";
   return { source: label, child, viaOp: false, set: NAMES.map((n) => [n, Boolean(merged[n])]) };
 }
 

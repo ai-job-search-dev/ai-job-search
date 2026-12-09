@@ -50,11 +50,12 @@ export function backendConfigArgs(envName) {
 
 /** Parse the CLI flags shared by the entry point and the tests. */
 export function parseArgs(argv) {
-  const args = { apply: false, dryRun: false, envName: "prd" };
+  const args = { apply: false, dryRun: false, recordsCredentials: false, envName: "prd" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--apply") args.apply = true;
     else if (arg === "--dry-run") args.dryRun = true;
+    else if (arg === "--records-credentials") args.recordsCredentials = true;
     else if (arg === "--env" || arg.startsWith("--env=")) {
       const value = arg === "--env" ? argv[++i] : arg.slice("--env=".length);
       if (!ENVS.includes(value)) throw new DeployError(`Invalid --env ${value === undefined ? "(missing)" : `"${value}"`}: use one of ${ENVS.join(", ")}.`);
@@ -64,10 +65,10 @@ export function parseArgs(argv) {
   return args;
 }
 
-/** Where the deploy settings come from: OP_VAULT set means 1Password (`op run --env-file 1password.env`, see
+/** Where the deploy settings come from: OP_VAULT_BOOTSTRAP set means 1Password (`op run --env-file 1password.env`, see
  * deploy/with-settings.mjs), unset means plain environment variables (GitHub secrets in CI). */
 export function secretsMode(env) {
-  return env.OP_VAULT ? "onepassword" : "env";
+  return env.OP_VAULT_BOOTSTRAP ? "onepassword" : "env";
 }
 // One entry per setting the deploy needs, and how GitHub stores it in env mode.
 const SETTINGS = [
@@ -88,8 +89,16 @@ const HELP = {
 /**
  * Every problem with the deploy settings, as {name, kind, fix} (kind: secret | variable | environment), so CI can list them all at once.
  * env mode: the values come from the environment (GitHub secrets in CI). 1password mode: the values were injected by `op run`
- * from app/1password.env (vault OP_VAULT), so a missing one is fixed in the 1Password item.
+ * from app/1password.env (vault OP_VAULT_BOOTSTRAP), so a missing one is fixed in the 1Password item.
  */
+/** Which 1Password item (in the bootstrap vault) holds each deploy setting; app/1password.env references the same items. */
+export const OP_ITEMS = {
+  CLOUDFLARE_API_TOKEN: "ai-job-search-cloudflare-api-token",
+  CLOUDFLARE_HOSTNAME: "ai-job-search-deploy-settings",
+  CLOUDFLARE_ACCESS_ALLOWED_EMAILS: "ai-job-search-deploy-settings",
+  TF_ENCRYPTION: "ai-job-search-tf-encryption",
+};
+
 export function envProblems(env) {
   const problems = [];
   const miss = (name, kind, fix) => problems.push({ name, kind, fix });
@@ -97,7 +106,7 @@ export function envProblems(env) {
   for (const { name, kind } of SETTINGS) {
     const value = env[name];
     const k = op ? "environment" : kind;
-    const pre = op ? `Set this field in the 1Password item ai-job-search (vault ${env.OP_VAULT}); \`mise run setup --source 1password\` creates it. ` : "";
+    const pre = op ? `Set this in the 1Password item ${OP_ITEMS[name]} (vault ${env.OP_VAULT_BOOTSTRAP}); \`mise run setup --source 1password\` creates it. ` : "";
     if (!value) miss(name, k, `${pre}${HELP[name]}`);
     else if (VALUE_RULES[name] && !VALUE_RULES[name][0](value)) miss(name, k, `${pre}${VALUE_RULES[name][1]}`);
   }
@@ -107,7 +116,7 @@ export function envProblems(env) {
 }
 
 export function checkEnv(env) {
-  const problems = envProblems({ ...env, OP_VAULT: "" });
+  const problems = envProblems({ ...env, OP_VAULT_BOOTSTRAP: "" });
   if (problems.length) {
     const absent = problems.filter((p) => !env[p.name]).map((p) => p.name);
     throw new DeployError(absent.length ? `Missing environment variables: ${absent.join(", ")}` : problems.map((p) => `${p.name}: ${p.fix}`).join(" "));
@@ -135,9 +144,9 @@ const settingsUrl = (env, kind) => `https://github.com/${env.GITHUB_REPOSITORY |
 /** Step 1 of CI: which settings are missing or malformed, and exactly where to set them. Throws if any. */
 export function preflightNames(env, report = makeReport(env)) {
   const problems = envProblems(env);
-  if (env.PF_CONFIG_ERROR) problems.unshift({ name: "OP_VAULT", kind: "conflict", fix: env.PF_CONFIG_ERROR });
+  if (env.PF_CONFIG_ERROR) problems.unshift({ name: "OP_VAULT_BOOTSTRAP", kind: "conflict", fix: env.PF_CONFIG_ERROR });
   const op = secretsMode(env) === "onepassword" && !env.PF_CONFIG_ERROR;
-  const mode = op ? `1Password (OP_VAULT=${env.OP_VAULT}, read by op run from app/1password.env)` : "environment variables, GitHub secrets in CI (OP_VAULT not set)";
+  const mode = op ? `1Password (OP_VAULT_BOOTSTRAP=${env.OP_VAULT_BOOTSTRAP}, read by op run from app/1password.env)` : "environment variables, GitHub secrets in CI (OP_VAULT_BOOTSTRAP not set)";
   const rows = SETTINGS.map(({ name, kind }) => `| \`${name}\` | ${op ? "1Password item" : kind} | ${problems.some((p) => p.name === name) ? "❌ missing or invalid" : "✅ set"} |`);
   const head = `Settings source: **${mode}**.\n\n`;
   if (!problems.length) {
@@ -351,6 +360,46 @@ export async function run({ env, fetchFn = fetch, exec = defaultExec, log = cons
   return { applied: true, host: c.host };
 }
 
+export const RECORDS_ITEM = "ai-job-search-records";
+
+/**
+ * After an apply: store the records API's consumer credentials in 1Password, in the app vault OP_VAULT_APP (default
+ * ai-job-search, created if missing), never in the deploy vault. One API Credential item, RECORDS_ITEM: the hostname,
+ * the Access service token's client id (username) and secret (credential, read from the encrypted OpenTofu state),
+ * and its valid-from and expiry dates from Cloudflare. An older copy is archived. Never logs a secret.
+ */
+export async function storeRecordsCredentials({ env, fetchFn = fetch, exec = defaultExec, log = console.log, envName = "prd" }) {
+  const c = checkEnv(env);
+  const vault = env.OP_VAULT_APP || "ai-job-search";
+  if (vault === (env.OP_VAULT_BOOTSTRAP || "ai-job-search-bootstrap")) throw new DeployError("OP_VAULT_APP must differ from OP_VAULT_BOOTSTRAP: agents read the app vault and must never see the deploy token.");
+  const api = makeApi(env, fetchFn);
+  const zone = await findZone(api, c.host);
+  const account = c.account || zone.account;
+  const creds = await r2Credentials(api, env, account);
+  const tfEnv = { ...env, ...creds, CLOUDFLARE_ACCOUNT_ID: account, AWS_ENDPOINT_URL_S3: `https://${account}.r2.cloudflarestorage.com`, AWS_REGION: "auto", TF_IN_AUTOMATION: "1" };
+  const tofu = (args, opts = {}) => exec("tofu", [`-chdir=${INFRA}`, ...args], { env: tfEnv, ...opts });
+  tofu(["init", "-input=false", `-backend-config=bucket=${STATE_BUCKET}`, ...backendConfigArgs(envName)]);
+  const outputs = JSON.parse(tofu(["output", "-json"], { capture: true }) || "{}");
+  const clientId = outputs.service_token_client_id?.value, secret = outputs.service_token_client_secret?.value;
+  if (!clientId || !secret) throw new DeployError("No service token in the OpenTofu outputs. Run `mise run apply --confirm-apply` first.");
+  const tokens = await api(`/accounts/${account}/access/service_tokens?per_page=100`);
+  const st = (tokens || []).find((t) => t.client_id === clientId) || {};
+  const day = (v) => (v ? String(v).slice(0, 10) : "");
+  const fields = [
+    { id: "username", label: "username", type: "STRING", value: clientId },
+    { id: "credential", label: "credential", type: "CONCEALED", value: secret },
+    { id: "hostname", label: "hostname", type: "STRING", value: c.host },
+    ...(day(st.created_at) ? [{ id: "validFrom", label: "valid from", type: "DATE", value: day(st.created_at) }] : []),
+    ...(day(st.expires_at) ? [{ id: "expires", label: "expires", type: "DATE", value: day(st.expires_at) }] : []),
+  ];
+  const ok = (args) => { try { exec("op", args, { capture: true }); return true; } catch { return false; } };
+  if (!ok(["vault", "get", vault])) { exec("op", ["vault", "create", vault], { capture: true }); log(`created 1Password vault ${vault}`); }
+  if (ok(["item", "get", RECORDS_ITEM, "--vault", vault])) exec("op", ["item", "delete", RECORDS_ITEM, "--vault", vault, "--archive"], { capture: true });
+  exec("op", ["item", "create", "--vault", vault, "-"], { capture: true, input: JSON.stringify({ title: RECORDS_ITEM, category: "API_CREDENTIAL", fields }) });
+  log(`stored ${RECORDS_ITEM} in vault ${vault}${day(st.expires_at) ? ` (service token expires ${day(st.expires_at)})` : ""}. Give agents a read-only service account on that vault only.`);
+  return { vault, item: RECORDS_ITEM, expires: day(st.expires_at) };
+}
+
 function defaultExec(cmd, args, { cwd, env, capture, input } = {}) {
   const r = spawnSync(cmd, args, { cwd, env, input, encoding: "utf8", stdio: [input === undefined ? "ignore" : "pipe", capture ? "pipe" : "inherit", "inherit"] });
   if (r.error?.code === "ENOENT") throw new DeployError(`${cmd} is not installed (see app/DEPLOY.md)`);
@@ -363,12 +412,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const main = async () => {
     // 1Password mode: the values arrive inside op run, after the workflow's own masking step, and op masks only whole
     // values. Mask the hostname and each address on its own so none shows up in the log.
-    if (process.env.GITHUB_ACTIONS && process.env.OP_VAULT) {
+    if (process.env.GITHUB_ACTIONS && process.env.OP_VAULT_BOOTSTRAP) {
       for (const v of [process.env.CLOUDFLARE_HOSTNAME, ...(process.env.CLOUDFLARE_ACCESS_ALLOWED_EMAILS || "").split(",")].map((x) => x?.trim()).filter(Boolean)) console.log(`::add-mask::${v}`);
     }
     if (argv.includes("--preflight-names")) return preflightNames(process.env);
     if (argv.includes("--preflight-token")) return preflightToken(process.env);
-    const { apply, dryRun, envName } = parseArgs(argv);
+    const { apply, dryRun, recordsCredentials, envName } = parseArgs(argv);
+    if (recordsCredentials) return storeRecordsCredentials({ env: process.env, envName });
     return run({ env: process.env, apply, dryRun, envName });
   };
   main().catch((e) => {

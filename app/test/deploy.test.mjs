@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { checkEnv, compatibilityDate, run, DeployError, STATE_BUCKET, envProblems, secretsMode, preflightNames, preflightToken, planDestroys, redact, parseArgs, planPath } from "../deploy/deploy.mjs";
+import { checkEnv, compatibilityDate, run, DeployError, STATE_BUCKET, envProblems, secretsMode, preflightNames, preflightToken, planDestroys, redact, parseArgs, planPath, storeRecordsCredentials, RECORDS_ITEM } from "../deploy/deploy.mjs";
 import { buildAuthHeaders, runSpikeS1, SpikeError } from "../scripts/spike_verify.mjs";
 
 // Shared fixture values: change them here, not in each test.
@@ -102,7 +102,7 @@ test("CLOUDFLARE_D1_EXPORT_TOKEN is forwarded to OpenTofu when set and omitted w
 });
 
 test("parseArgs: defaults to prd, accepts stg (both forms), rejects anything else", () => {
-  assert.deepEqual(parseArgs([]), { apply: false, dryRun: false, envName: "prd" });
+  assert.deepEqual(parseArgs([]), { apply: false, dryRun: false, recordsCredentials: false, envName: "prd" });
   assert.equal(parseArgs(["--env", "stg"]).envName, "stg");
   assert.equal(parseArgs(["--env=stg"]).envName, "stg");
   assert.equal(parseArgs(["--apply", "--dry-run", "--env", "prd"]).apply, true);
@@ -217,31 +217,33 @@ test("every missing or invalid setting is listed at once, with where to set it",
   assert.deepEqual(envProblems(env), []);
 });
 
-test("mode selection: OP_VAULT switches to 1Password; unset is plain environment variables", () => {
+test("mode selection: OP_VAULT_BOOTSTRAP switches to 1Password; unset is plain environment variables", () => {
   assert.equal(secretsMode({}), "env");
-  assert.equal(secretsMode({ CLOUDFLARE_API_TOKEN: "x", OP_VAULT: "" }), "env");
-  assert.equal(secretsMode({ OP_VAULT: "ops" }), "onepassword");
+  assert.equal(secretsMode({ CLOUDFLARE_API_TOKEN: "x", OP_VAULT_BOOTSTRAP: "" }), "env");
+  assert.equal(secretsMode({ OP_VAULT_BOOTSTRAP: "ops" }), "onepassword");
 });
 
 test("1Password mode: values arrive loaded by op run; a missing one is fixed in the item, not GitHub", () => {
-  const loaded = { OP_VAULT: "ops", ...env };
+  const loaded = { OP_VAULT_BOOTSTRAP: "ops", ...env };
   assert.deepEqual(envProblems(loaded), []);
   const p = envProblems({ ...loaded, CLOUDFLARE_HOSTNAME: "https://x", CLOUDFLARE_API_TOKEN: "" });
   assert.deepEqual(p.map((x) => x.name), ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_HOSTNAME"]);
-  assert.ok(p.every((x) => x.kind === "environment" && /item ai-job-search \(vault ops\)/.test(x.fix)));
+  assert.ok(p.every((x) => x.kind === "environment" && /\(vault ops\)/.test(x.fix)));
+  assert.match(p[0].fix, /item ai-job-search-cloudflare-api-token /);
+  assert.match(p[1].fix, /item ai-job-search-deploy-settings /);
 });
 
 test("preflight names report which mode is active and which names are absent in it", () => {
   const gh = reports();
   assert.throws(() => preflightNames({ GITHUB_REPOSITORY: "me/repo" }, gh.report), /CLOUDFLARE_API_TOKEN/);
-  assert.match(gh.r[0], /OP_VAULT not set/);
+  assert.match(gh.r[0], /OP_VAULT_BOOTSTRAP not set/);
   assert.match(gh.r[0], /settings\/secrets\/actions\/new/);
   const op = reports();
-  assert.throws(() => preflightNames({ OP_VAULT: "ops", GITHUB_REPOSITORY: "me/repo", ...env, CLOUDFLARE_HOSTNAME: "" }, op.report), /CLOUDFLARE_HOSTNAME/);
-  assert.match(op.r[0], /1Password \(OP_VAULT=ops/);
+  assert.throws(() => preflightNames({ OP_VAULT_BOOTSTRAP: "ops", GITHUB_REPOSITORY: "me/repo", ...env, CLOUDFLARE_HOSTNAME: "" }, op.report), /CLOUDFLARE_HOSTNAME/);
+  assert.match(op.r[0], /1Password \(OP_VAULT_BOOTSTRAP=ops/);
   assert.doesNotMatch(op.r[0], /actions\/new/); // nothing to set in GitHub
   const mixed = reports(); // the loader found both sources and handed the names preflight its message
-  assert.throws(() => preflightNames({ OP_VAULT: "ops", PF_CONFIG_ERROR: "OP_VAULT is set (1Password), but CLOUDFLARE_API_TOKEN is also set", ...env }, mixed.report), /OP_VAULT/);
+  assert.throws(() => preflightNames({ OP_VAULT_BOOTSTRAP: "ops", PF_CONFIG_ERROR: "OP_VAULT_BOOTSTRAP is set (1Password), but CLOUDFLARE_API_TOKEN is also set", ...env }, mixed.report), /OP_VAULT_BOOTSTRAP/);
   assert.match(mixed.r[0], /also set/);
 });
 
@@ -311,26 +313,26 @@ test("parseDotenv reads KEY=VALUE, quotes, export and comments, and executes not
   assert.deepEqual(out, { CLOUDFLARE_API_TOKEN: "abc", CLOUDFLARE_HOSTNAME: HOST, X: "$(echo hi)" });
 });
 
-test("resolveSettings: plain environment without OP_VAULT; environment wins over .env.local", () => {
+test("resolveSettings: plain environment without OP_VAULT_BOOTSTRAP; environment wins over .env.local", () => {
   const r = resolveSettings({ CLOUDFLARE_HOSTNAME: "env.example.com" }, { CLOUDFLARE_HOSTNAME: "file.example.com", CLOUDFLARE_API_TOKEN: "t" }, { hasOp: false });
   assert.equal(r.error, undefined);
   assert.equal(r.viaOp, false);
   assert.equal(r.child.CLOUDFLARE_HOSTNAME, "env.example.com");
   assert.equal(r.child.CLOUDFLARE_API_TOKEN, "t");
-  assert.match(r.source, /app\/\.env or app\/\.env\.local \(OP_VAULT not set\)/);
+  assert.match(r.source, /app\/\.env or app\/\.env\.local \(OP_VAULT_BOOTSTRAP not set\)/);
   assert.deepEqual(r.set.map(([, ok]) => ok), [true, true, false]);
 });
 
-test("resolveSettings: OP_VAULT runs op with the committed reference file; nothing else is loaded", () => {
-  const r = resolveSettings({ OP_VAULT: "ops" }, {}, { hasOp: true });
+test("resolveSettings: OP_VAULT_BOOTSTRAP runs op with the committed reference file; nothing else is loaded", () => {
+  const r = resolveSettings({ OP_VAULT_BOOTSTRAP: "ops" }, {}, { hasOp: true });
   assert.equal(r.viaOp, true);
   assert.deepEqual(r.files, ["1password.env"]);
-  assert.match(resolveSettings({ OP_VAULT: "ops" }, {}, { hasOp: false }).error, /mise install/);
-  assert.equal(resolveSettings({}, { OP_VAULT: "from-file" }, { hasOp: true }).viaOp, true); // app/.env decides too
+  assert.match(resolveSettings({ OP_VAULT_BOOTSTRAP: "ops" }, {}, { hasOp: false }).error, /mise install/);
+  assert.equal(resolveSettings({}, { OP_VAULT_BOOTSTRAP: "from-file" }, { hasOp: true }).viaOp, true); // app/.env decides too
 });
 
 test("resolveSettings: both sources at once is an error naming each leftover, in env, .env or CI secrets", () => {
-  const r = resolveSettings({ OP_VAULT: "ops", CLOUDFLARE_API_TOKEN: "old", CLOUDFLARE_HOSTNAME: "" }, { CLOUDFLARE_ACCESS_ALLOWED_EMAILS: "a@example.com" }, { hasOp: true });
+  const r = resolveSettings({ OP_VAULT_BOOTSTRAP: "ops", CLOUDFLARE_API_TOKEN: "old", CLOUDFLARE_HOSTNAME: "" }, { CLOUDFLARE_ACCESS_ALLOWED_EMAILS: "a@example.com" }, { hasOp: true });
   assert.match(r.error, /CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCESS_ALLOWED_EMAILS are also set/);
   assert.doesNotMatch(r.error, /CLOUDFLARE_HOSTNAME/); // an empty CI secret counts as unset
   assert.ok(r.child); // the names preflight can still run and report it
@@ -385,4 +387,41 @@ test("S1 fails on an unexpected 5xx", async () => {
 
 test("S1 fails cleanly when /api/events is not deployed yet", async () => {
   await assert.rejects(runSpikeS1({ baseUrl: "https://dashboard.example.com", fetchFn: async () => fakeJson(404, {}) }), /PR 6 \/ Phase 4/);
+});
+
+test("records-credentials: stores the service token as an API Credential in the app vault, never logging the secret", async () => {
+  const calls = [], logs = [];
+  const exec = (cmd, args, opts = {}) => {
+    calls.push({ line: [cmd, ...args].join(" "), input: opts.input, env: opts.env });
+    if (cmd === "tofu" && args.includes("output")) return JSON.stringify({ service_token_client_id: { value: "cid.access" }, service_token_client_secret: { value: "TOP-SECRET" } });
+    if (cmd === "op" && (args[0] === "vault" && args[1] === "get")) throw new DeployError("op vault get failed");
+    if (cmd === "op" && args[0] === "item" && args[1] === "get") throw new DeployError("op item get failed");
+    return "";
+  };
+  const base = fetcher();
+  const fetchFn = async (url) => String(url).includes("/access/service_tokens")
+    ? new Response(JSON.stringify({ success: true, result: [{ client_id: "cid.access", created_at: "2026-12-09T10:00:00Z", expires_at: "2027-12-09T10:00:00Z" }] }), { status: 200 })
+    : base(url);
+  const r = await storeRecordsCredentials({ env: { ...env, OP_VAULT_APP: "app-vault" }, exec, fetchFn, log: (m) => logs.push(m) });
+  assert.deepEqual(r, { vault: "app-vault", item: RECORDS_ITEM, expires: "2027-12-09" });
+  assert.ok(calls.some((c) => c.line === "op vault create app-vault"), "creates a missing vault");
+  assert.ok(!calls.some((c) => c.line.includes("item delete")), "nothing to archive the first time");
+  const create = calls.find((c) => c.line.startsWith("op item create --vault app-vault"));
+  const item = JSON.parse(create.input);
+  assert.equal(item.category, "API_CREDENTIAL");
+  assert.deepEqual(Object.fromEntries(item.fields.map((f) => [f.id, f.value])),
+    { username: "cid.access", credential: "TOP-SECRET", hostname: HOST, validFrom: "2026-12-09", expires: "2027-12-09" });
+  assert.ok(calls.every((c) => !c.line.includes("TOP-SECRET")), "the secret never goes on a command line");
+  assert.ok(logs.every((m) => !m.includes("TOP-SECRET")), "the secret is never logged");
+  assert.ok(calls.find((c) => c.line.startsWith("tofu") && c.line.includes("init")).line.includes(`-backend-config=bucket=${STATE_BUCKET}`));
+});
+
+test("records-credentials: refuses to write consumer credentials into the deploy vault", async () => {
+  await assert.rejects(storeRecordsCredentials({ env: { ...env, OP_VAULT_BOOTSTRAP: "same", OP_VAULT_APP: "same" }, exec: () => "", fetchFn: fetcher(), log: () => {} }), /must differ/);
+  await assert.rejects(storeRecordsCredentials({ env: { ...env, OP_VAULT_APP: "ai-job-search-bootstrap" }, exec: () => "", fetchFn: fetcher(), log: () => {} }), /must differ/);
+});
+
+test("parseArgs: --records-credentials", () => {
+  assert.equal(parseArgs(["--records-credentials"]).recordsCredentials, true);
+  assert.equal(parseArgs([]).recordsCredentials, false);
 });
