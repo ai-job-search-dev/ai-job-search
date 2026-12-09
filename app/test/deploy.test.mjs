@@ -261,7 +261,7 @@ test("preflight token: passes, or names each permission the token lacks", async 
   assert.match(good.r[0], /Zero Trust team exists/);
   assert.match(good.r[0], /D1: Edit/);
   assert.match(good.r[0], /Access: Service Tokens: Edit/);
-  assert.match(good.r[0], /Workflows: Edit/);
+  assert.match(good.r[0], /grants the Workflows API/);
   const bad = reports();
   await assert.rejects(preflightToken(env, { fetchFn: fetcher({ fail: ["/workers/routes", "/r2/buckets", "/d1/database", "/access/service_tokens"] }), report: bad.report }), /4 problems/);
   assert.match(bad.r[0], /Workers Routes: Edit/); assert.match(bad.r[0], /R2 Storage: Edit/);

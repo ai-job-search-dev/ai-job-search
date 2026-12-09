@@ -81,7 +81,15 @@ mise run setup --source 1password
 Setup:
 
 1. Creates the vault (default `ai-job-search`) if it's missing.
-2. Creates the item `ai-job-search` from prompts, with concealed fields, and generates `tf_encryption` once (kept on re-runs).
+2. Creates three items, so each secret has the item type that fits it:
+
+   | Item | Type | Fields | On re-run |
+   |---|---|---|---|
+   | `ai-job-search-cloudflare-api-token` | API Credential | `credential` (the token), `hostname` (`api.cloudflare.com`), `valid from` and `expires` read from Cloudflare's token record (`valid from` is the setup date when the token has no start date; `expires` is left empty when it never expires) | Kept, dates refreshed; replaced only when a new token is given |
+   | `ai-job-search-deploy-settings` | Secure Note | `hostname`, `allowed_emails` (concealed, so `op` masks them) | Replaced |
+   | `ai-job-search-tf-encryption` | Password | `password` (concealed): the generated one-line state key JSON; `notesPlain` says what it is | Never replaced. An older `tf_encryption` field on a pre-split `ai-job-search` item is carried over |
+
+   `--token-item <name or ID>` adopts an API Credential item you already made for the token by renaming it. Re-runs read the token, hostname and emails from the items, so they ask only for what is missing.
 3. Creates a CI service account with read and write on that vault, and stores its token as the GitHub secret `OP_SERVICE_ACCOUNT_TOKEN` (skip with `--keep-service-account`).
 4. Sets `OP_VAULT` as a repository variable and in `app/.env`.
 5. Deletes the three Cloudflare GitHub secrets, `TF_ENCRYPTION` and their `app/.env` lines (an existing key is moved into the item first).
@@ -99,10 +107,10 @@ Re-run with `--keep-service-account` to change settings without a new service ac
 The values themselves live only in the vault. `app/1password.env` is committed and holds references, with no values and no vault name:
 
 ```sh
-CLOUDFLARE_API_TOKEN=op://${OP_VAULT}/ai-job-search/cloudflare_api_token
-CLOUDFLARE_HOSTNAME=op://${OP_VAULT}/ai-job-search/hostname
-CLOUDFLARE_ACCESS_ALLOWED_EMAILS=op://${OP_VAULT}/ai-job-search/allowed_emails
-TF_ENCRYPTION=op://${OP_VAULT}/ai-job-search/tf_encryption
+CLOUDFLARE_API_TOKEN=op://${OP_VAULT}/ai-job-search-cloudflare-api-token/credential
+CLOUDFLARE_HOSTNAME=op://${OP_VAULT}/ai-job-search-deploy-settings/hostname
+CLOUDFLARE_ACCESS_ALLOWED_EMAILS=op://${OP_VAULT}/ai-job-search-deploy-settings/allowed_emails
+TF_ENCRYPTION=op://${OP_VAULT}/ai-job-search-tf-encryption/password
 ```
 
 Values exist only in the child process, and `op` masks them in output. In GitHub Actions the deploy also masks the hostname and each email.
@@ -122,7 +130,9 @@ flowchart LR
     TOOLS["tofu / wrangler / tests"]
   end
   subgraph OP["1Password vault (OP_VAULT)"]
-    ITEM["item ai-job-search<br/>Cloudflare token, hostname, emails,<br/>TF_ENCRYPTION"]
+    TOK["API Credential ai-job-search-cloudflare-api-token<br/>token, valid from, expires"]
+    ITEM["Secure Note ai-job-search-deploy-settings<br/>hostname, emails"]
+    TFE["Password ai-job-search-tf-encryption<br/>TF_ENCRYPTION (JSON, concealed)"]
   end
   subgraph CF["Cloudflare"]
     R2["R2: encrypted OpenTofu state"]
@@ -132,7 +142,9 @@ flowchart LR
   SB --> MISE
   CI --> MISE
   MISE --> LOAD --> TOOLS
+  TOK -- "app/1password.env" --> LOAD
   ITEM -- "app/1password.env" --> LOAD
+  TFE -- "app/1password.env" --> LOAD
   TOOLS -- "plan / apply" --> APP
   TOOLS -- "state" --> R2
 ```
@@ -149,6 +161,7 @@ flowchart LR
 | Decision | Why | Rejected alternative |
 |---|---|---|
 | A vault item plus a committed reference file | Setup creates the item from prompts, so there are no app-only steps. Adding a setting is a reviewed one-line change. | **1Password Environments.** Service accounts only read them, and they are edited in the desktop app, so generated secrets would still need a vault, giving two places. Service-account access to an Environment is fixed at creation, and the tooling is still in flux. |
+| One item per secret, each of the matching type | The token is an API Credential, so 1Password shows its validity dates; the state key is a secret, so it is the concealed password of its own Password item, never replaced, so re-running setup cannot lose it; the hostname and emails are plain settings. | One item holding all four as concealed fields. |
 | `OP_VAULT` is the switch | One variable instead of two. The mixed-source rule covers the risk a separate switch was meant to cover. | A separate source-selector variable. |
 | `op` installed by mise from `mise.lock` (checksums) | The same binary on every machine, with no ad-hoc download in CI. Renovate tracks it through a custom datasource on 1Password's update feed. | `1password/load-secrets-action`, which only works in CI. |
 | State and plan encryption via `TF_ENCRYPTION`, in both methods | R2 has no customer-managed keys or object versioning, so the state is encrypted client-side. It is an environment variable, so there is no code change. | Unencrypted state in R2. |

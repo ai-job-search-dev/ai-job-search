@@ -16,7 +16,7 @@ Safeguards: apply refuses any plan that deletes or replaces a resource, the depl
 
 ## Set up (any starting point)
 
-1. **Token.** Open [this pre-filled link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_service_tokens%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workflows%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=ai-job-search-dashboard-deploy), check the ten permissions in the table below (the link is a convenience: Cloudflare silently drops keys it does not recognize), Continue, Create Token, copy it.
+1. **Token.** Open [this pre-filled link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=ai-job-search-dashboard-deploy). It fills eight of the nine permissions in the table below; add **Account, Access: Service Tokens, Edit** by hand (no link key for it is documented, and Cloudflare silently drops keys it does not recognize). Check all nine are listed, Continue, Create Token, copy it.
 2. **Settings (once per deployment).** `cd app && mise install && mise run setup` (flags: `--source env|1password --vault V --hostname H --emails E`; anything missing is asked, secrets hidden). `env` stores the settings as GitHub secrets; `1password` stores them in a vault and sets `OP_VAULT`. Either way setup also generates the OpenTofu state encryption key, and switching later with another run removes the old source. Details: [Secrets Management](docs/design/secrets-management.md).
 
    Setup also adds a guest sign-in alias `job-search-guest@<your zone>` (zone looked up from the hostname; change the part before the `@` with `--guest-local`, or pass an empty value to skip). Access emails a one-time PIN to allowed addresses, so add a Cloudflare Email Routing route (domain, Email, Email Routing, Routes) forwarding the alias to your inbox; you pass the PIN on.
@@ -118,20 +118,19 @@ State and plans are always encrypted client-side (OpenTofu reads `TF_ENCRYPTION`
 
 ### Token permissions to confirm in step 1
 
-The link pre-fills them; Cloudflare silently drops any it does not recognise, so check all ten are listed.
+The link pre-fills eight; add Access: Service Tokens by hand. Workflows has no permission of its own: its API accepts Workers Scripts: Edit.
 
 | # | Scope | Permission |
 | --- | --- | --- |
-| 1 | Account | Workers Scripts: Edit |
+| 1 | Account | Workers Scripts: Edit (also covers Workflows) |
 | 2 | Account | Workers R2 Storage: Edit |
 | 3 | Account | D1: Edit |
 | 4 | Account | Access: Apps and Policies: Edit |
 | 5 | Account | Access: Service Tokens: Edit |
 | 6 | Account | Access: Organizations, Identity Providers, and Groups: Edit |
-| 7 | Account | Workflows: Edit |
-| 8 | Zone | Workers Routes: Edit |
-| 9 | Zone | DNS: Edit |
-| 10 | Zone | Zone: Read |
+| 7 | Zone | Workers Routes: Edit |
+| 8 | Zone | DNS: Edit |
+| 9 | Zone | Zone: Read |
 
 You may narrow the token to your one account and the one zone on the same screen.
 

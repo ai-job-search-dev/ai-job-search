@@ -79,6 +79,7 @@ usage = '''
 flag "--source <source>" help="env (plain variables; GitHub secrets in CI) or 1password (a 1Password vault)"
 flag "--vault <vault>" help="1Password vault (1password only; default ai-job-search, created if missing)"
 flag "--keep-service-account" help="1password only: do not create a new CI service account (re-runs)"
+flag "--token-item <item>" help="1password only: adopt an existing API Credential item (name or ID) holding the token; it is renamed ai-job-search-cloudflare-api-token"
 flag "--hostname <hostname>" help="Dashboard hostname on a Cloudflare zone"
 flag "--emails <emails>" help="Sign-in emails, comma-separated"
 flag "--guest-local <name>" help="Guest alias before the @ (default job-search-guest; empty to skip)"

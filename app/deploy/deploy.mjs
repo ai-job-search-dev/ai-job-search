@@ -158,7 +158,7 @@ const PROBES = [
   ["D1: Edit (account)", (a) => `/accounts/${a}/d1/database?per_page=1`],
   ["Access: Apps and Policies: Edit (account). Zero Trust may also need enabling: Dashboard, Zero Trust, Free plan", (a) => `/accounts/${a}/access/apps?per_page=1`],
   ["Access: Service Tokens: Edit (account)", (a) => `/accounts/${a}/access/service_tokens?per_page=1`],
-  ["Workflows: Edit (account)", (a) => `/accounts/${a}/workflows?per_page=1`],
+  ["Workers Scripts: Edit (account; it also grants the Workflows API)", (a) => `/accounts/${a}/workflows?per_page=1`],
   ["Workers Routes: Edit (zone)", (a, z) => `/zones/${z}/workers/routes`],
   ["DNS: Edit (zone)", (a, z) => `/zones/${z}/dns_records?per_page=1`],
 ];
