@@ -10,14 +10,17 @@ run = '''
 set -euo pipefail
 stamp=".session/py.stamp"
 want="$(cat .python-version)|$(cat requirements-ci.txt requirements-uv.txt | sha256sum | cut -d' ' -f1)"
-if [ ! -x .session/py/bin/python ] || [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
+# Windows venvs put executables in Scripts/, POSIX venvs in bin/.
+vbin() { if [ -d "$1/Scripts" ]; then echo "$1/Scripts"; else echo "$1/bin"; fi; }
+if [ ! -x "$(vbin .session/py)/python" ] && [ ! -x "$(vbin .session/py)/python.exe" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
   mkdir -p .session
-  [ -x .session/uv/bin/uv ] || python3 -m venv .session/uv
-  .session/uv/bin/pip install --quiet --disable-pip-version-check --require-hashes -r requirements-uv.txt
+  [ -d .session/uv ] || python3 -m venv .session/uv
+  ub="$(vbin .session/uv)"
+  "$ub/pip" install --quiet --disable-pip-version-check --require-hashes -r requirements-uv.txt
   export UV_PYTHON_INSTALL_DIR="$PWD/.session/python"
-  .session/uv/bin/uv python install --quiet "$(cat .python-version)"
-  .session/uv/bin/uv venv --quiet --allow-existing --python "$(cat .python-version)" .session/py
-  .session/uv/bin/uv pip install --quiet --python .session/py --require-hashes -r requirements-ci.txt
+  "$ub/uv" python install --quiet "$(cat .python-version)"
+  "$ub/uv" venv --quiet --allow-existing --python "$(cat .python-version)" .session/py
+  "$ub/uv" pip install --quiet --python .session/py --require-hashes -r requirements-ci.txt
   echo "$want" > "$stamp"
 fi
 cd app && mise install --quiet && mise run install
@@ -39,17 +42,25 @@ run = '''
 set -euo pipefail
 mods=$(ls tests/test_pii_guard.py tests/test_tracker*.py tests/test_build_report*.py tests/test_html_report*.py tests/test_records*.py 2>/dev/null | sed 's#/#.#; s#\.py$##' || true)
 [ -n "$mods" ] || { echo "no dashboard unit tests found" >&2; exit 1; }
-.session/py/bin/python -m unittest -q $mods
+vbin() { if [ -d "$1/Scripts" ]; then echo "$1/Scripts"; else echo "$1/bin"; fi; }
+py="$(vbin .session/py)/python"
+if [ -x "$py.exe" ]; then py="$py.exe"; fi
+"$py" -m unittest -q $mods
 '''
 
 [tasks.check]
 description = "PII guard, Python unit tests, dashboard (tofu fmt/validate, node tests): the checks CI splits across ci.yml (PII guard, Python tests) and deploy-dashboard.yml (app), run as one local task"
 depends = ["session:setup"]
-run = [
-  ".session/py/bin/python tools/pii_guard.py --all",
-  "mise run test:dashboard",
-  "cd app && mise run check",
-]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+vbin() { if [ -d "$1/Scripts" ]; then echo "$1/Scripts"; else echo "$1/bin"; fi; }
+py="$(vbin .session/py)/python"
+if [ -x "$py.exe" ]; then py="$py.exe"; fi
+"$py" tools/pii_guard.py --all
+mise run test:dashboard
+cd app && mise run check
+'''
 
 [tasks."docs:watch"]
 description = "Watch the application and upskill documents, rebuild changed LaTeX, and publish to the records API when RECORDS_URL is set"

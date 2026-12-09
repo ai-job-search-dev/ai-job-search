@@ -40,9 +40,9 @@ run = "tofu -chdir=infra fmt -check -diff -recursive"
 [tasks.validate]
 description = "tofu init -backend=false and validate (needs the provider downloaded once, then offline)"
 run = [
-  "tofu -chdir=infra init -backend=false -input=false >/dev/null",
+  "tofu -chdir=infra init -backend=false -input=false",
   "tofu -chdir=infra validate",
-  "tofu -chdir=infra/bootstrap init -backend=false -input=false >/dev/null",
+  "tofu -chdir=infra/bootstrap init -backend=false -input=false",
   "tofu -chdir=infra/bootstrap validate",
 ]
 
