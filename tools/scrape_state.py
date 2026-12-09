@@ -8,6 +8,7 @@ current history and tracker; `store` writes the history atomically.
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -92,7 +93,7 @@ def select(jobs: list, seen: dict, tracker: set, *, strict: bool = False) -> tup
 
 
 def run(args) -> int:
-    if args.state.exists():
+    if args.state.exists() or os.environ.get("RECORDS_URL", "").strip():
         doc, seen = load_state(args.state)
     else:
         doc = {"seen": {}}

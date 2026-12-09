@@ -28,6 +28,9 @@ def _parse_json(raw: bytes):
         return None
 
 
+_UNSET = object()
+
+
 def _file_path(r2_key: str) -> str:
     # Every segment is quoted; `/` stays a separator.
     return "/api/files/" + quote(r2_key, safe="/")
@@ -160,3 +163,92 @@ class RecordsClient:
 
     def delete_file(self, r2_key: str):
         return self.request_json("DELETE", _file_path(r2_key))
+
+    def list_jobs(
+        self,
+        status=None,
+        min_score=None,
+        remote_status=None,
+        changed_since=None,
+        include_deleted=False,
+        limit=100,
+        after=None,
+    ) -> dict:
+        params = {
+            "status": status,
+            "min_score": None if min_score is None else str(min_score),
+            "remote_status": remote_status,
+            "changed_since": changed_since,
+            "include_deleted": "1" if include_deleted is True else None,
+            "limit": None if limit is None else str(limit),
+            "after": after,
+        }
+        data = self.request_json("GET", "/api/jobs", params=params)
+        return data if isinstance(data, dict) else {"jobs": [], "next": None}
+
+    def iter_all_jobs(
+        self,
+        *,
+        status=None,
+        min_score=None,
+        remote_status=None,
+        changed_since=None,
+        include_deleted=False,
+        limit=100,
+    ):
+        """Yield every job row, following the `next` cursor until it is None."""
+        after = None
+        while True:
+            page = self.list_jobs(
+                status=status,
+                min_score=min_score,
+                remote_status=remote_status,
+                changed_since=changed_since,
+                include_deleted=include_deleted,
+                limit=limit,
+                after=after,
+            )
+            rows = []
+            if isinstance(page, dict):
+                for name in ("jobs", "items", "rows", "results", "data"):
+                    value = page.get(name)
+                    if isinstance(value, list):
+                        rows = value
+                        break
+            yield from rows
+            nxt = page.get("next") if isinstance(page, dict) else None
+            if nxt is None:
+                return
+            after = nxt
+
+    def get_job(self, key: str, include_deleted: bool = False) -> dict:
+        params = {"include_deleted": "1"} if include_deleted is True else None
+        return self.request_json("GET", "/api/jobs/" + quote(key, safe=""), params=params)
+
+    def batch_jobs(self, ops: list) -> dict:
+        return self.request_json("POST", "/api/jobs/batch", body={"ops": list(ops)})
+
+    def list_kv(self, ns: str) -> list:
+        data = self.request_json("GET", "/api/kv/" + quote(ns, safe=""))
+        if isinstance(data, dict):
+            items = data.get("items")
+            return list(items) if isinstance(items, list) else []
+        return []
+
+    def get_kv(self, ns: str, key: str) -> dict:
+        return self.request_json(
+            "GET", "/api/kv/" + quote(ns, safe="") + "/" + quote(key, safe="")
+        )
+
+    def put_kv(self, ns: str, key: str, value, *, expect_updated_at=_UNSET) -> dict:
+        body = {"value": value}
+        if expect_updated_at is not _UNSET:
+            body["expect_updated_at"] = expect_updated_at
+        return self.request_json(
+            "PUT", "/api/kv/" + quote(ns, safe="") + "/" + quote(key, safe=""), body=body
+        )
+
+    def delete_kv(self, ns: str, key: str) -> dict:
+        return self.request_json(
+            "DELETE", "/api/kv/" + quote(ns, safe="") + "/" + quote(key, safe="")
+        )
