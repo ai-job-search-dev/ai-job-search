@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Plan-first, idempotent deploy for the dashboard (a static site served as Worker assets behind Cloudflare Access).
+// Plan-first, idempotent deploy for the dashboard (the records Worker and app/web assets behind Cloudflare Access).
 //   OpenTofu  : infra/bootstrap: the R2 bucket that holds OpenTofu state (applied only when the bucket is missing)
-//   OpenTofu  : infra: Zero Trust organization (only if the account has none), the Access policy and application, the Worker
-//               (a 404 stub plus the static files of site/ as assets) and its custom domain
-//   site/     : built beforehand by `python tools/build_report.py --out site`; this script only uploads what is there
+//   OpenTofu  : infra: Zero Trust organization (only if the account has none), the D1 database, the R2 files bucket,
+//               the Access policies/application/service token, the Worker (bundled from src/ plus app/web as assets)
+//               and its custom domain
+//   app/web/  : the dashboard page the Worker serves as assets (committed)
+//   src/      : the Worker source; `npm run bundle` writes dist/worker.js, which OpenTofu uploads
 //
 //   node deploy/deploy.mjs --preflight-names   # checks every required secret/variable is set; says which are missing and where
 //   node deploy/deploy.mjs --preflight-token   # checks the token works and has each permission; names the missing ones
@@ -28,12 +30,39 @@ const INFRA = join(APP, "infra");
 const BOOTSTRAP = join(INFRA, "bootstrap");
 const BOOT_OVERRIDE = join(BOOTSTRAP, "backend_override.tf"); // only during the first bootstrap apply
 const BOOT_LOCAL_STATE = join(BOOTSTRAP, "bootstrap.tfstate"); // moved into the bucket right after
-const PLAN = join(INFRA, "dashboard.tfplan");
-const SITE = join(APP, "..", "site"); // built by tools/build_report.py
+const WEB = join(APP, "web"); // the dashboard page the Worker serves as assets
+const SRC = join(APP, "src"); // the Worker source the bundle is built from
 export const STATE_BUCKET = "ai-job-search-tfstate";
+export const ENVS = ["stg", "prd"];
 const ORG_ADDR = "cloudflare_zero_trust_organization.org";
 
 export class DeployError extends Error {}
+
+/** The saved plan file for an environment. */
+export function planPath(envName) {
+  return join(INFRA, envName === "stg" ? "dashboard-stg.tfplan" : "dashboard.tfplan");
+}
+
+/** Extra `tofu init` backend settings for an environment: stg uses its own state key. */
+export function backendConfigArgs(envName) {
+  return envName === "stg" ? ["-backend-config=key=ai-job-search/stg.tfstate"] : [];
+}
+
+/** Parse the CLI flags shared by the entry point and the tests. */
+export function parseArgs(argv) {
+  const args = { apply: false, dryRun: false, envName: "prd" };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--apply") args.apply = true;
+    else if (arg === "--dry-run") args.dryRun = true;
+    else if (arg === "--env" || arg.startsWith("--env=")) {
+      const value = arg === "--env" ? argv[++i] : arg.slice("--env=".length);
+      if (!ENVS.includes(value)) throw new DeployError(`Invalid --env ${value === undefined ? "(missing)" : `"${value}"`}: use one of ${ENVS.join(", ")}.`);
+      args.envName = value;
+    }
+  }
+  return args;
+}
 
 /** Where the deploy settings come from: OP_VAULT set means 1Password (`op run --env-file 1password.env`, see
  * deploy/with-settings.mjs), unset means plain environment variables (GitHub secrets in CI). */
@@ -126,7 +155,9 @@ export function preflightNames(env, report = makeReport(env)) {
 const PROBES = [
   ["Workers Scripts: Edit (account)", (a) => `/accounts/${a}/workers/scripts`],
   ["Workers R2 Storage: Edit (account). R2 may also need enabling: Dashboard, R2 Object Storage, free plan", (a) => `/accounts/${a}/r2/buckets`],
+  ["D1: Edit (account)", (a) => `/accounts/${a}/d1/database?per_page=1`],
   ["Access: Apps and Policies: Edit (account). Zero Trust may also need enabling: Dashboard, Zero Trust, Free plan", (a) => `/accounts/${a}/access/apps?per_page=1`],
+  ["Access: Service Tokens: Edit (account)", (a) => `/accounts/${a}/access/service_tokens?per_page=1`],
   ["Workers Routes: Edit (zone)", (a, z) => `/zones/${z}/workers/routes`],
   ["DNS: Edit (zone)", (a, z) => `/zones/${z}/dns_records?per_page=1`],
 ];
@@ -222,16 +253,21 @@ function newest(dir, keep = () => true) {
     return e.isDirectory() ? newest(p, keep) : keep(e.name) ? statSync(p).mtimeMs : 0;
   }));
 }
-const siteReady = () => existsSync(join(SITE, "index.html"));
+const webReady = () => existsSync(join(WEB, "index.html"));
 
-export async function run({ env, fetchFn = fetch, exec = defaultExec, log = console.log, apply = false, dryRun = false, report = makeReport(env),
+export async function run({ env, fetchFn = fetch, exec = defaultExec, log = console.log, apply = false, dryRun = false, envName = "prd", report = makeReport(env),
   readTemplate = () => readFileSync(join(APP, "wrangler.toml"), "utf8"), writeFile = writeFileSync, removeFile = (p) => rmSync(p, { force: true }),
-  hasSite = siteReady, planFresh = () => existsSync(PLAN) && statSync(PLAN).mtimeMs >= Math.max(newest(INFRA, (f) => f.endsWith(".tf")), newest(SITE)) }) {
+  webReady: isWebReady = webReady,
+  planFresh = () => {
+    const plan = planPath(envName);
+    return existsSync(plan) && statSync(plan).mtimeMs >= Math.max(newest(INFRA, (f) => f.endsWith(".tf")), newest(WEB), newest(SRC));
+  } }) {
   const c = checkEnv(env);
   const api = makeApi(env, fetchFn);
   const notes = [];
   const note = (m) => { notes.push(m); log(m); };
-  if (!hasSite()) throw new DeployError("site/index.html is missing. Build the site first: python tools/build_report.py --out site (mise run site).");
+  const plan = planPath(envName);
+  if (!isWebReady()) throw new DeployError("web/index.html is missing. The Worker serves app/web as assets; restore it from the repository.");
 
   // 0. The hostname's zone must exist; it also tells us the account and a default team name, so neither is asked for.
   const zone = await findZone(api, c.host);
@@ -265,7 +301,7 @@ export async function run({ env, fetchFn = fetch, exec = defaultExec, log = cons
     removeFile(BOOT_LOCAL_STATE);
   }
   const localState = dryRun && !hasBucket;
-  const init = () => tofu(["init", "-input=false", ...(localState ? ["-backend=false"] : [`-backend-config=bucket=${STATE_BUCKET}`])]);
+  const init = () => tofu(["init", "-input=false", ...(localState ? ["-backend=false"] : [`-backend-config=bucket=${STATE_BUCKET}`, ...backendConfigArgs(envName)])]);
 
   // 3. Decide who manages the organization: OpenTofu if it created it earlier (it is in state), or if none exists yet.
   init();
@@ -277,34 +313,37 @@ export async function run({ env, fetchFn = fetch, exec = defaultExec, log = cons
     if (!inState) note(`NOTE: this account has no Zero Trust team; OpenTofu will create ${c.teamName}.cloudflareaccess.com (set CLOUDFLARE_ACCESS_TEAM_NAME to choose another name)`);
   }
   const template = readTemplate();
-  const vars = { account_id: c.account, hostname: c.host, allowed_emails: JSON.stringify(c.emails), manage_org: String(manageOrg), team_name: c.teamName, team_domain: existingDomain,
+  const vars = { env: envName, account_id: c.account, hostname: c.host, allowed_emails: JSON.stringify(c.emails), manage_org: String(manageOrg), team_name: c.teamName, team_domain: existingDomain,
     zone_id: zone.id, compatibility_date: compatibilityDate(template) };
   Object.assign(tfEnv, Object.fromEntries(Object.entries(vars).map(([k, v]) => [`TF_VAR_${k}`, v])));
 
   if (!apply) {
-    // Validates wrangler.toml and the site/ folder the way wrangler would upload them (builds only, deploys nothing).
+    // Validates wrangler.toml and the web/ folder the way wrangler would upload them, and writes dist/worker.js for the
+    // OpenTofu plan (builds only, deploys nothing).
     exec("npx", ["wrangler", "deploy", "--dry-run", "--outdir", "dist"], { cwd: APP, env: { ...env, WRANGLER_SEND_METRICS: "false" } });
     tofu(["validate"]);
-    tofu(["plan", "-input=false", ...(dryRun ? ["-lock=false"] : []), `-out=${PLAN}`]);
-    const text = redact(tofu(["show", "-no-color", PLAN], { capture: true }), c);
-    const destroys = planDestroys(tofu(["show", "-json", PLAN], { capture: true }));
+    tofu(["plan", "-input=false", ...(dryRun ? ["-lock=false"] : []), `-out=${plan}`]);
+    const text = redact(tofu(["show", "-no-color", plan], { capture: true }), c);
+    const destroys = planDestroys(tofu(["show", "-json", plan], { capture: true }));
     if (destroys.length) note(`WARNING: this plan would delete or replace: ${destroys.join(", ")}. Auto-apply refuses plans like this.`);
     const mode = dryRun ? "Dry run (nothing is changed)" : "Plan";
     report(`### OpenTofu ${mode}\n\n${notes.map((n) => `- ${redact(n, c)}`).join("\n") || "- No notes."}\n\n<details open><summary>Plan</summary>\n\n\`\`\`\n${text.length > 50000 ? `${text.slice(0, 50000)}\n... truncated, see the job log` : text}\n\`\`\`\n</details>`);
     log(dryRun ? "DRY RUN: nothing was created or changed." : "PLAN ONLY: nothing but the empty state bucket was created. Review the plan above, then run with --apply.");
     return { applied: false, notes, destroys };
   }
-  if (!planFresh()) throw new DeployError("No current saved plan. Run the plan first (and rerun it after any change to infra/*.tf or site/), then --apply.");
-  const destroys = planDestroys(tofu(["show", "-json", PLAN], { capture: true }));
+  if (!planFresh()) throw new DeployError("No current saved plan. Run the plan first (and rerun it after any change to infra/*.tf, web/ or src/), then --apply.");
+  const destroys = planDestroys(tofu(["show", "-json", plan], { capture: true }));
   if (destroys.length && env.TOFU_ALLOW_DESTROY !== "1") throw new DeployError(`Refusing to apply: the plan would delete or replace ${destroys.join(", ")}. Review it, then run locally with TOFU_ALLOW_DESTROY=1 if that is intended.`);
-  tofu(["apply", "-input=false", PLAN]);
+  tofu(["apply", "-input=false", plan]);
 
-  // 4. Smoke test: an unauthenticated request must be stopped by Access, never served.
-  const res = await fetchFn(`https://${c.host}/`, { redirect: "manual" });
-  const loc = res.headers.get("location") || "";
-  const blocked = (res.status >= 300 && res.status < 400 && loc.includes("cloudflareaccess.com")) || res.status === 401 || res.status === 403;
-  if (!blocked) throw new DeployError(`SECURITY: unauthenticated request to https://${c.host}/ returned ${res.status}. Do not use the dashboard until this is fixed.`);
-  log(`ok: unauthenticated request is blocked (${res.status})`);
+  // 4. Smoke test: an unauthenticated request must be stopped by Access on both the page and the API, never served.
+  for (const path of ["/", "/api/health"]) {
+    const res = await fetchFn(`https://${c.host}${path}`, { redirect: "manual" });
+    const loc = res.headers.get("location") || "";
+    const blocked = (res.status >= 300 && res.status < 400 && loc.includes("cloudflareaccess.com")) || res.status === 401 || res.status === 403;
+    if (!blocked) throw new DeployError(`SECURITY: unauthenticated request to https://${c.host}${path} returned ${res.status}. Do not use the dashboard until this is fixed.`);
+    log(`ok: unauthenticated request to ${path} is blocked (${res.status})`);
+  }
   return { applied: true, host: c.host };
 }
 
@@ -325,7 +364,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     if (argv.includes("--preflight-names")) return preflightNames(process.env);
     if (argv.includes("--preflight-token")) return preflightToken(process.env);
-    return run({ env: process.env, apply: argv.includes("--apply"), dryRun: argv.includes("--dry-run") });
+    const { apply, dryRun, envName } = parseArgs(argv);
+    return run({ env: process.env, apply, dryRun, envName });
   };
   main().catch((e) => {
     console.error(e instanceof DeployError ? `error: ${e.message}` : e);

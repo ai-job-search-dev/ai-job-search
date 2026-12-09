@@ -12,11 +12,11 @@ Everything runs in GitHub Actions (`.github/workflows/deploy-dashboard.yml`); yo
 | Push to `master` (deploys on) | the same, then **apply** if the repository variable `DEPLOY_AUTO_APPLY` is `true`; otherwise plan only | Only with auto-apply on |
 | Manual run (Actions, *Dashboard*) | mode `plan` or `apply` (plans, then applies that plan) | Only in `apply` |
 
-Safeguards: apply refuses any plan that deletes or replaces a resource, the site is probed afterwards and the run fails unless Access blocks anonymous requests, and the hostname and emails are replaced in the PR comment and summary. GitHub Free private repositories have no required-reviewer gate for environments, so the approval step is: read the PR comment, merge, and keep `DEPLOY_AUTO_APPLY` off until you trust it.
+Safeguards: apply refuses any plan that deletes or replaces a resource, the deployed page and `/api/health` are probed afterwards and the run fails unless Access blocks anonymous requests to both, and the hostname and emails are replaced in the PR comment and summary. GitHub Free private repositories have no required-reviewer gate for environments, so the approval step is: read the PR comment, merge, and keep `DEPLOY_AUTO_APPLY` off until you trust it.
 
 ## Set up (any starting point)
 
-1. **Token.** Open [this pre-filled link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=ai-job-search-dashboard-deploy), check the seven permissions in the table below, Continue, Create Token, copy it.
+1. **Token.** Open [this pre-filled link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_service_tokens%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workflows%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=ai-job-search-dashboard-deploy), check the ten permissions in the table below (the link is a convenience: Cloudflare silently drops keys it does not recognize), Continue, Create Token, copy it.
 2. **Settings (once per deployment).** `cd app && mise install && mise run setup` (flags: `--source env|1password --vault V --hostname H --emails E`; anything missing is asked, secrets hidden). `env` stores the settings as GitHub secrets; `1password` stores them in a vault and sets `OP_VAULT`. Either way setup also generates the OpenTofu state encryption key, and switching later with another run removes the old source. Details: [Secrets Management](docs/design/secrets-management.md).
 
    Setup also adds a guest sign-in alias `job-search-guest@<your zone>` (zone looked up from the hostname; change the part before the `@` with `--guest-local`, or pass an empty value to skip). Access emails a one-time PIN to allowed addresses, so add a Cloudflare Email Routing route (domain, Email, Email Routing, Routes) forwarding the alias to your inbox; you pass the PIN on.
@@ -56,21 +56,42 @@ mise trust && mise install
 mise run check                    # tofu fmt + validate + unit tests: no credentials, no Cloudflare
 ```
 
-The tasks that talk to Cloudflare read the settings from `app/.env` (or the environment), or from 1Password when `OP_VAULT` is set; see [Secrets Management](docs/design/secrets-management.md). Values are never printed. They need `site/` first: `mise run site`.
+The tasks that talk to Cloudflare read the settings from `app/.env` (or the environment), or from 1Password when `OP_VAULT` is set; see [Secrets Management](docs/design/secrets-management.md). Values are never printed. The plan and apply tasks build `dist/worker.js` themselves with `npm run bundle` (wrangler dry run), so no site build is needed first; `mise run site` still builds the static report used by the public demo.
 
 | Task | Same as CI step | Needs | Changes anything? |
 | --- | --- | --- | --- |
 | `mise run check` (`fmt`, `validate`, `test`) | tofu fmt/validate, unit tests | nothing; first `install`/`validate` download packages once | No |
-| `mise run site` | Build the site | Python | Writes `site/` |
+| `mise run bundle` | Build the Worker bundle | nothing | Writes `dist/` |
+| `mise run site` | Build the static site | Python | Writes `site/` |
 | `mise run settings` | | nothing | No: shows the source and which names are set |
 | `mise run preflight` (`preflight-names`, `preflight-token`) | Preflight | the three settings; the token step calls Cloudflare | No, read-only |
-| `mise run plan` | PR dry run | the three settings, Cloudflare reachable, `site/` | No: nothing created, not even the state bucket |
+| `mise run plan` | PR dry run | the three settings, Cloudflare reachable | No: nothing created, not even the state bucket |
 | `mise run plan-save` | manual `plan` | same | Creates only the empty state bucket, saves the plan |
 | `mise run apply --confirm-apply` | manual `apply` / auto-apply | same | **Yes.** Refuses without the flag. Plan, then apply |
+| `mise run plan-stg` / `plan-save-stg` / `apply-stg --confirm-apply` | same, for the `stg` environment | same | Same as their `prd` counterparts, in separate state |
 
 Agent sandbox note: `mise run check` works with no secrets and no Cloudflare access, so an agent can verify any change. Everything else needs the token and outbound HTTPS to `api.cloudflare.com` (and the R2 endpoint for state). Do not hand an agent the token if it should not be able to apply, because the token itself can change Cloudflare; the `--confirm-apply` flag is a guard against accidents, not a permission boundary. In 1Password mode, give the sandbox `OP_VAULT` and its own read-only service account token as `OP_SERVICE_ACCOUNT_TOKEN`.
 
 Updating tools: Renovate bumps the tool versions in `mise.toml` and their checksums in `mise.lock` (via its mise manager), and the mise binary version in the root `.mise-version` (via a custom manager). Both mise-action steps and `scripts/session-setup.sh` read that one file, so a bump never has to edit a workflow. By hand: change a tool version in `mise.toml` and run `mise lock`, or edit `.mise-version`.
+
+## Environments and records operations
+
+`--env stg` (or `prd`, the default) selects a separate OpenTofu state key (`ai-job-search/stg.tfstate`), plan file (`infra/dashboard-stg.tfplan`), Worker script name (`ai-job-search-dashboard-stg`), and resource names (`job-search-data-stg`, `job-search-files-stg`, `ai-job-search-records-stg`). Both environments can share one account and one Zero Trust team.
+
+```bash
+cd app
+mise run plan-stg                       # read-only plan
+mise run apply-stg --confirm-apply       # plan, then apply that plan
+
+# Apply the records schema to the stg D1 database (needs a D1-capable token):
+npx wrangler d1 migrations apply job-search-data-stg --remote
+
+# Read the outputs once and store the secret somewhere safe (1Password), never in the repo:
+tofu -chdir=infra output -raw service_token_client_id
+tofu -chdir=infra output -raw service_token_client_secret
+```
+
+The service-token secret is sensitive: pipe it straight into 1Password (`op item edit ...`) or an environment variable, and remember that 1Password Families allows 1,000 service-account reads per day across the account (read once per session, never per tool call). Setup for harnesses, spikes S1-S4, D1 restore drills and the assumption register: [docs/records.md](../docs/records.md).
 
 ## Which scenario am I in?
 
@@ -91,17 +112,20 @@ State and plans are always encrypted client-side (OpenTofu reads `TF_ENCRYPTION`
 
 ### Token permissions to confirm in step 1
 
-The link pre-fills them; Cloudflare silently drops any it does not recognise, so check all seven are listed.
+The link pre-fills them; Cloudflare silently drops any it does not recognise, so check all ten are listed.
 
-| Scope | Permission |
-| --- | --- |
-| Account | Workers Scripts: Edit |
-| Account | Workers R2 Storage: Edit |
-| Account | Access: Apps and Policies: Edit |
-| Account | Access: Organizations, Identity Providers, and Groups: Edit |
-| Zone | Workers Routes: Edit |
-| Zone | DNS: Edit |
-| Zone | Zone: Read |
+| # | Scope | Permission |
+| --- | --- | --- |
+| 1 | Account | Workers Scripts: Edit |
+| 2 | Account | Workers R2 Storage: Edit |
+| 3 | Account | D1: Edit |
+| 4 | Account | Access: Apps and Policies: Edit |
+| 5 | Account | Access: Service Tokens: Edit |
+| 6 | Account | Access: Organizations, Identity Providers, and Groups: Edit |
+| 7 | Account | Workflows: Edit |
+| 8 | Zone | Workers Routes: Edit |
+| 9 | Zone | DNS: Edit |
+| 10 | Zone | Zone: Read |
 
 You may narrow the token to your one account and the one zone on the same screen.
 
@@ -112,8 +136,9 @@ You may narrow the token to your one account and the one zone on the same screen
 | Cloudflare account id, Zero Trust team name | read from the hostname's zone (no setting needed) |
 | R2 bucket for OpenTofu state | OpenTofu bootstrap stack (`infra/bootstrap`), applied only when the bucket is missing; its state then moves into that bucket, and state is locked with a lock file (`use_lockfile`) |
 | The bucket's S3 credentials | derived from the token |
-| Zero Trust team (if none), Access policy and application, the Worker with the `site/` assets, its custom domain | OpenTofu (`infra/main.tf`, provider pinned) |
-| `site/` | `python tools/build_report.py` (before each plan) |
+| D1 records database, R2 files bucket, Access service token | OpenTofu (`infra/main.tf`, provider pinned) |
+| Zero Trust team (if none), Access policies and application, the Worker with `app/web` assets, its custom domain | OpenTofu (`infra/main.tf`, provider pinned) |
+| `site/` (the public demo and PR preview) | `python tools/build_report.py` |
 
 ## Free plan notes
 
@@ -125,4 +150,4 @@ Revert the commit and apply; OpenTofu owns the Worker, so a dashboard change is 
 
 ## What was and wasn't tested
 
-`deploy.mjs` (preflight, bootstrap, dry run, destroy guard, redaction, the missing-site guard) is unit-tested with a fake Cloudflare API, `tofu` and `wrangler`. `infra/main.tf` and `infra/bootstrap/main.tf` pass `tofu fmt` and `tofu validate`. Not tested, because nothing here has Cloudflare credentials: the workflow against a real account, the PR comment step, the token link, the R2 backend and the bootstrap's state migration, the Zero Trust organization against a live account, the Worker upload, and the `op` calls. The first PR run is the real check; failures name the step and the setting.
+`deploy.mjs` (preflight, bootstrap, dry run, destroy guard, redaction, the missing-page guard, the dual page/API Access probe, `--env stg`, and the spike helpers) is unit-tested with a fake Cloudflare API, `tofu` and `wrangler`. `infra/main.tf` and `infra/bootstrap/main.tf` pass `tofu fmt` and `tofu validate`, with and without `dist/worker.js`. Not tested, because nothing here has Cloudflare credentials: the workflow against a real account, the PR comment step, the token link, the R2 backend and the bootstrap's state migration, the Zero Trust organization against a live account, the Worker upload, the D1/R2/Access resources against a live account, and the `op` calls. The first PR run is the real check; failures name the step and the setting.
