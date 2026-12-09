@@ -56,7 +56,7 @@ mise trust && mise install
 mise run check                    # tofu fmt + validate + unit tests: no credentials, no Cloudflare
 ```
 
-The tasks that talk to Cloudflare read the settings from `app/.env` (or the environment), or from 1Password when `OP_VAULT` is set; see [Secrets Management](docs/design/secrets-management.md). Values are never printed. The plan and apply tasks build `dist/worker.js` themselves with `npm run bundle` (wrangler dry run), so no site build is needed first; `mise run site` still builds the static report used by the public demo.
+The tasks that talk to Cloudflare read the settings from `app/.env` (or the environment), or from 1Password when `OP_VAULT` is set; see [Secrets Management](docs/design/secrets-management.md). Values are never printed. The plan and apply tasks build `dist/entry.js` themselves with `npm run bundle` (wrangler dry run), so no site build is needed first; `mise run site` still builds the static report used by the public demo.
 
 | Task | Same as CI step | Needs | Changes anything? |
 | --- | --- | --- | --- |
@@ -93,6 +93,12 @@ tofu -chdir=infra output -raw service_token_client_secret
 
 The service-token secret is sensitive: pipe it straight into 1Password (`op item edit ...`) or an environment variable, and remember that 1Password Families allows 1,000 service-account reads per day across the account (read once per session, never per tool call). Setup for harnesses, spikes S1-S4, D1 restore drills and the assumption register: [docs/records.md](../docs/records.md).
 
+### Daily D1 backups (prd)
+
+In `prd` (or wherever `enable_backups` is true) OpenTofu also creates the `job-search-backups-prd` R2 bucket with a 30-day lifecycle on `backups/` objects, and the scheduled Workflow `job-search-d1-backup-prd` (cron `0 4 * * *`, 04:00 UTC). Each run exports the D1 database through the Cloudflare API, stores the SQL dump at `backups/YYYY-MM-DD.sql` with its SHA-256 in the object metadata, and records the result where `GET /api/backup-status` reads it.
+
+The Workflow needs an **export-only** Cloudflare API token (D1 database export/read for the account; no edit, no other products). Store it as the optional secret `CLOUDFLARE_D1_EXPORT_TOKEN` (a GitHub secret in CI, or a field of the 1Password item in `OP_VAULT` mode); `deploy.mjs` forwards it to OpenTofu as `TF_VAR_d1_export_token` and never logs it. When it is unset the bucket, lifecycle and Workflow are still created, but the Worker has no `CF_D1_EXPORT_TOKEN` binding and each scheduled run fails loudly until the token is set and the stack is re-applied. Off-site copying of the dumps (TrueNAS Cloud Sync) is documented in [docs/records.md](../docs/records.md).
+
 ## Which scenario am I in?
 
 | You have | What happens |
@@ -104,7 +110,7 @@ The service-token secret is sensitive: pipe it straight into 1Password (`op item
 | Keeping all settings in 1Password | See [Secrets Management](docs/design/secrets-management.md). Only `OP_SERVICE_ACCOUNT_TOKEN` is stored in GitHub |
 | Not using Actions | Run the same tasks locally with mise, see *Local development* |
 
-Optional repository variables: `CLOUDFLARE_ACCOUNT_ID` (default: the account that owns the zone), `CLOUDFLARE_ACCESS_TEAM_NAME` (only used when the account has no Zero Trust team; must be unused across Cloudflare).
+Optional repository variables: `CLOUDFLARE_ACCOUNT_ID` (default: the account that owns the zone), `CLOUDFLARE_ACCESS_TEAM_NAME` (only used when the account has no Zero Trust team; must be unused across Cloudflare), `CLOUDFLARE_D1_EXPORT_TOKEN` (optional secret; see *Daily D1 backups* below).
 
 ## State encryption
 
@@ -137,6 +143,7 @@ You may narrow the token to your one account and the one zone on the same screen
 | R2 bucket for OpenTofu state | OpenTofu bootstrap stack (`infra/bootstrap`), applied only when the bucket is missing; its state then moves into that bucket, and state is locked with a lock file (`use_lockfile`) |
 | The bucket's S3 credentials | derived from the token |
 | D1 records database, R2 files bucket, Access service token | OpenTofu (`infra/main.tf`, provider pinned) |
+| R2 backups bucket (`job-search-backups-prd`), its 30-day lifecycle, and the scheduled daily D1 backup Workflow (`job-search-d1-backup-prd`) | OpenTofu (`infra/main.tf`, prd by default; `enable_backups` overrides) |
 | Zero Trust team (if none), Access policies and application, the Worker with `app/web` assets, its custom domain | OpenTofu (`infra/main.tf`, provider pinned) |
 | `site/` (the public demo and PR preview) | `python tools/build_report.py` |
 
@@ -150,4 +157,4 @@ Revert the commit and apply; OpenTofu owns the Worker, so a dashboard change is 
 
 ## What was and wasn't tested
 
-`deploy.mjs` (preflight, bootstrap, dry run, destroy guard, redaction, the missing-page guard, the dual page/API Access probe, `--env stg`, and the spike helpers) is unit-tested with a fake Cloudflare API, `tofu` and `wrangler`. `infra/main.tf` and `infra/bootstrap/main.tf` pass `tofu fmt` and `tofu validate`, with and without `dist/worker.js`. Not tested, because nothing here has Cloudflare credentials: the workflow against a real account, the PR comment step, the token link, the R2 backend and the bootstrap's state migration, the Zero Trust organization against a live account, the Worker upload, the D1/R2/Access resources against a live account, and the `op` calls. The first PR run is the real check; failures name the step and the setting.
+`deploy.mjs` (preflight, bootstrap, dry run, destroy guard, redaction, the missing-page guard, the dual page/API Access probe, `--env stg`, and the spike helpers) is unit-tested with a fake Cloudflare API, `tofu` and `wrangler`. `infra/main.tf` and `infra/bootstrap/main.tf` pass `tofu fmt` and `tofu validate`, with and without `dist/entry.js`. Not tested, because nothing here has Cloudflare credentials: the workflow against a real account, the PR comment step, the token link, the R2 backend and the bootstrap's state migration, the Zero Trust organization against a live account, the Worker upload, the D1/R2/Access resources against a live account, and the `op` calls. The first PR run is the real check; failures name the step and the setting.

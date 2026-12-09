@@ -13,6 +13,7 @@ records, hostnames, account ids and secrets never belong in this repository.
 | --- | --- | --- |
 | D1 (`job-search-data-<env>`) | Structured records: jobs, roles, the append-only events log, the artifact index, small key/value documents | OpenTofu creates it; migrations in `app/migrations/` shape it |
 | R2 (`job-search-files-<env>`) | Artifact bytes (PDFs, documents); D1's `files` table is only the index | OpenTofu creates it; the Worker writes through the `FILES` binding |
+| R2 (`job-search-backups-prd`) | Daily D1 SQL dumps (`backups/YYYY-MM-DD.sql`), 30-day lifecycle; the NAS copy is the long-lived history | The scheduled backup Workflow writes through the `BACKUPS` binding; TrueNAS Cloud Sync pulls a copy |
 | Git | Code, schema, configuration, examples and documentation | This repository; real records stay in a private repository |
 
 The Worker is the only writer. Access is the front door, and the Worker additionally accepts writes only from the
@@ -103,6 +104,39 @@ second copy.
 | S3 | A9 | Can OpenTofu upload the Wrangler bundle, including the Workflow class? | `mise run plan-stg && mise run apply-stg --confirm-apply` (with Workflow binding in Phase 2) | Worker serves `/api/health` and scheduled Workflow runs | Wrangler deploys code; OpenTofu keeps resources |
 | S4 | A7, A11 | Does a remote/cloud session in single-header `Authorization` JSON mode behave identically? | `node scripts/spike_verify.mjs --url "$RECORDS_URL" --mode s1 --iterations 5 --single-header` (and `--no-auth-headers` via proxy) | Same invariants as S1 | Inject two headers separately or use Remote Control |
 
+## Backup & recovery
+
+In `prd` the dashboard Worker runs a scheduled Cloudflare Workflow (`job-search-d1-backup-prd`, cron `0 4 * * *` —
+04:00 UTC daily) that exports the D1 database through the Cloudflare API and stores the SQL dump in the separate
+`job-search-backups-prd` R2 bucket at `backups/YYYY-MM-DD.sql`, with the dump's SHA-256 in the object metadata. Each
+run records `{key, date, completed_at, sha256, size, bookmark}` in D1 (`kv` namespace `system`, key `last_backup`),
+which `GET /api/backup-status` reports; a backup older than 48 hours is stale. OpenTofu applies a 30-day lifecycle
+to `backups/` objects in that bucket, so the R2 copy is a rolling month of dumps — the long-lived history is the
+off-site copy below. `python3 tools/records.py status` prints a warning when the last backup is stale.
+
+The pack bucket (`job-search-files-prd`) is deliberately excluded from backups: its contents are rebuildable from
+git with `records.py publish --all`, so backing it up would copy data that is already safe elsewhere.
+
+### TrueNAS SCALE Cloud Sync (off-site copy of the dumps)
+
+Copy `job-search-backups-prd` to a NAS with TrueNAS SCALE Cloud Sync (rclone under the hood):
+
+- **S3 credential**: create a dedicated credential for the task. Turn region detection off and use the endpoint
+  `https://<account-id>.r2.cloudflarestorage.com` (the account id is a placeholder here — read the real one from
+  your Cloudflare account, never commit it). Use an **R2 Object Read-only** API token scoped to the single bucket
+  `job-search-backups-prd`. Never use a token that can write to R2 for a pull-only task.
+- **Assumption A12 caveat**: rclone needs `no_check_bucket = true` for single-bucket object-level tokens (the
+  register's A12 row). If the TrueNAS SCALE Cloud Sync form does not expose `no_check_bucket`, set up the
+  credential with a read-only token across all buckets instead, and record that fallback in the assumption
+  register with the reason — do not quietly widen the token without noting why.
+- **Task**: direction `PULL`, transfer mode `COPY` (never `SYNC`, so the 30-day R2 lifecycle deletion can never
+  delete historical dumps from the NAS), source path `backups/`, scheduled daily about 2 hours after the 04:00 UTC
+  Workflow (around 06:00 UTC, after that day's dump has landed). Point it at a dedicated dataset and give that
+  dataset periodic ZFS snapshots, so a bad copy can be rolled back on the NAS itself.
+- Check the task after the first run: the day's `backups/YYYY-MM-DD.sql` should appear in the destination dataset
+  with the same size as in R2. `python3 tools/records.py status` (which warns on a stale backup) is the quick
+  health check on the Cloudflare side; the NAS copy is verified by the restore drill below.
+
 ## Phase 0 deployment and spike runbook
 
 ### 1. Deploy `stg` (optional)
@@ -173,6 +207,25 @@ npx wrangler d1 execute job-search-data-restore --remote --file d1-backup.sql
 # Or, from Time Travel:
 npx wrangler d1 time-travel restore job-search-data-stg --remote --bookmark=<bookmark>
 ```
+
+### S3 restore drill into `job-search-data-stg`
+
+Quarterly (see the checklist below), prove the off-site copy restores by replaying a NAS/R2 dump into the `stg`
+database — never over `prd` — and comparing the two environments:
+
+```bash
+# 1. Fetch the latest dump from the backups bucket / NAS copy and apply it to stg:
+npx wrangler d1 execute job-search-data-stg --remote --file backups/YYYY-MM-DD.sql
+
+# 2. Point the CLI at prd as primary and compare against the restored stg API:
+export RECORDS_URL=https://<prd-dashboard-host>
+export STG_URL=https://<stg-dashboard-host>
+python3 tools/records.py status --compare "$STG_URL"
+```
+
+Expect exit code 0 and `compare: match` (same schema version, files count and per-file digests, and the same
+events/jobs/roles counts where those endpoints exist). A mismatch exits 1 and prints each diff; investigate before
+treating the backup as trustworthy. Record the date, duration and result below.
 
 ## Phase 1 latency measurement table (template)
 

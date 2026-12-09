@@ -121,6 +121,9 @@ class RecordsClient:
     def health(self):
         return self.request_json("GET", "/api/health")
 
+    def backup_status(self):
+        return self.request_json("GET", "/api/backup-status")
+
     def list_files(self, owner_kind: Optional[str] = None, owner_id: Optional[str] = None):
         data = self.request_json("GET", "/api/files", params={"owner_kind": owner_kind, "owner_id": owner_id})
         return data.get("files", []) if isinstance(data, dict) else []

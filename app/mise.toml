@@ -29,7 +29,7 @@ description = "Unit tests (offline, fake Cloudflare API)"
 run = "npm test"
 
 [tasks.bundle]
-description = "Build the Worker bundle into dist/worker.js (wrangler deploy --dry-run)"
+description = "Build the Worker bundle into dist/entry.js (wrangler deploy --dry-run)"
 depends = ["install"]
 run = "npm run bundle"
 

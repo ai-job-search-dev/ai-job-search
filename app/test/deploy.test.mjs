@@ -23,7 +23,7 @@ function fetcher({ orgDomain = "team.cloudflareaccess.com", siteStatus = 302, ap
     if (u.includes("/workers/domains")) return ok(domains);
     if (u.includes("/dns_records")) return ok(dns);
     if (u.endsWith(`/r2/buckets/${STATE_BUCKET}`)) return bucket ? ok({ name: STATE_BUCKET }) : new Response(JSON.stringify({ success: false, errors: [{ message: "The specified bucket does not exist." }] }), { status: 404 });
-    if (/\/(workers\/scripts|r2\/buckets|workers\/routes|access\/apps|access\/service_tokens|d1\/database)/.test(u)) return ok([]);
+    if (/\/(workers\/scripts|r2\/buckets|workers\/routes|access\/apps|access\/service_tokens|d1\/database|workflows)/.test(u)) return ok([]);
     const status = u.endsWith("/api/health") ? apiStatus : siteStatus;
     return new Response("", { status, headers: { location: "https://team.cloudflareaccess.com/login" } });
   };
@@ -88,6 +88,17 @@ test("--env stg: separate state key, plan file, and TF_VAR_env", async () => {
   assert.equal(t.at(-1).env.TF_VAR_env, "stg");
   assert.match(planPath("stg"), /dashboard-stg\.tfplan$/);
   assert.match(planPath("prd"), /dashboard\.tfplan$/);
+});
+
+test("CLOUDFLARE_D1_EXPORT_TOKEN is forwarded to OpenTofu when set and omitted when unset", async () => {
+  const unset = harness();
+  await run(base(unset));
+  assert.equal(tofuCmds(unset).at(-1).env.TF_VAR_d1_export_token, undefined);
+
+  const set = harness(); const logs = [];
+  await run(base(set, { env: { ...env, CLOUDFLARE_D1_EXPORT_TOKEN: "export-token-value-123" }, log: (m) => logs.push(m) }));
+  assert.equal(tofuCmds(set).at(-1).env.TF_VAR_d1_export_token, "export-token-value-123");
+  assert.ok(!logs.join("\n").includes("export-token-value-123"), "the export token is never logged");
 });
 
 test("parseArgs: defaults to prd, accepts stg (both forms), rejects anything else", () => {
@@ -190,7 +201,7 @@ test("fails loudly if /api/health answers anonymously even when / is blocked", a
 test("wrangler.toml runs the Worker first for the API and serves the static site folder otherwise", () => {
   assert.match(compatibilityDate(template), /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(compatibilityDate(template), "2026-11-01");
-  assert.match(template, /main = "src\/worker\.mjs"/);
+  assert.match(template, /main = "src\/entry\.mjs"/);
   assert.match(template, /directory = "web"/);
   assert.match(template, /binding = "ASSETS"/);
   assert.match(template, /run_worker_first = \["\/api\/\*"\]/);
@@ -250,6 +261,7 @@ test("preflight token: passes, or names each permission the token lacks", async 
   assert.match(good.r[0], /Zero Trust team exists/);
   assert.match(good.r[0], /D1: Edit/);
   assert.match(good.r[0], /Access: Service Tokens: Edit/);
+  assert.match(good.r[0], /Workflows: Edit/);
   const bad = reports();
   await assert.rejects(preflightToken(env, { fetchFn: fetcher({ fail: ["/workers/routes", "/r2/buckets", "/d1/database", "/access/service_tokens"] }), report: bad.report }), /4 problems/);
   assert.match(bad.r[0], /Workers Routes: Edit/); assert.match(bad.r[0], /R2 Storage: Edit/);

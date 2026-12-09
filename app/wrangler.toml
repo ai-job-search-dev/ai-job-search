@@ -1,7 +1,7 @@
 # Local preview (`npm run preview`) and the bundle check (`npm run bundle`). Production is OpenTofu's (infra/main.tf):
 # it uploads the same static folder with the same compatibility_date and assets settings.
 name = "ai-job-search-dashboard"
-main = "src/worker.mjs"
+main = "src/entry.mjs"
 compatibility_date = "2026-11-01"
 workers_dev = false          # only reachable on the custom domain, which sits behind Cloudflare Access
 preview_urls = false

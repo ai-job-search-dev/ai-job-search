@@ -5,7 +5,7 @@
 //               the Access policies/application/service token, the Worker (bundled from src/ plus app/web as assets)
 //               and its custom domain
 //   app/web/  : the dashboard page the Worker serves as assets (committed)
-//   src/      : the Worker source; `npm run bundle` writes dist/worker.js, which OpenTofu uploads
+//   src/      : the Worker source; `npm run bundle` writes dist/entry.js, which OpenTofu uploads
 //
 //   node deploy/deploy.mjs --preflight-names   # checks every required secret/variable is set; says which are missing and where
 //   node deploy/deploy.mjs --preflight-token   # checks the token works and has each permission; names the missing ones
@@ -158,6 +158,7 @@ const PROBES = [
   ["D1: Edit (account)", (a) => `/accounts/${a}/d1/database?per_page=1`],
   ["Access: Apps and Policies: Edit (account). Zero Trust may also need enabling: Dashboard, Zero Trust, Free plan", (a) => `/accounts/${a}/access/apps?per_page=1`],
   ["Access: Service Tokens: Edit (account)", (a) => `/accounts/${a}/access/service_tokens?per_page=1`],
+  ["Workflows: Edit (account)", (a) => `/accounts/${a}/workflows?per_page=1`],
   ["Workers Routes: Edit (zone)", (a, z) => `/zones/${z}/workers/routes`],
   ["DNS: Edit (zone)", (a, z) => `/zones/${z}/dns_records?per_page=1`],
 ];
@@ -316,9 +317,12 @@ export async function run({ env, fetchFn = fetch, exec = defaultExec, log = cons
   const vars = { env: envName, account_id: c.account, hostname: c.host, allowed_emails: JSON.stringify(c.emails), manage_org: String(manageOrg), team_name: c.teamName, team_domain: existingDomain,
     zone_id: zone.id, compatibility_date: compatibilityDate(template) };
   Object.assign(tfEnv, Object.fromEntries(Object.entries(vars).map(([k, v]) => [`TF_VAR_${k}`, v])));
+  // The export-only token for the daily D1 backup Workflow is optional: forward
+  // it when present, never log it (OpenTofu also marks the variable sensitive).
+  if (env.CLOUDFLARE_D1_EXPORT_TOKEN) tfEnv.TF_VAR_d1_export_token = env.CLOUDFLARE_D1_EXPORT_TOKEN;
 
   if (!apply) {
-    // Validates wrangler.toml and the web/ folder the way wrangler would upload them, and writes dist/worker.js for the
+    // Validates wrangler.toml and the web/ folder the way wrangler would upload them, and writes dist/entry.js for the
     // OpenTofu plan (builds only, deploys nothing).
     exec("npx", ["wrangler", "deploy", "--dry-run", "--outdir", "dist"], { cwd: APP, env: { ...env, WRANGLER_SEND_METRICS: "false" } });
     tofu(["validate"]);

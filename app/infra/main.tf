@@ -87,8 +87,21 @@ variable "web_dir" {
 
 variable "worker_bundle" {
   type        = string
-  default     = "../dist/worker.js"
-  description = "The Worker bundle built by `npm run bundle` (app/dist/worker.js), relative to infra/"
+  default     = "../dist/entry.js"
+  description = "The Worker bundle built by `npm run bundle` (app/dist/entry.js), relative to infra/"
+}
+
+variable "enable_backups" {
+  type        = bool
+  default     = null
+  description = "Create the daily D1 backup bucket, lifecycle and scheduled Workflow (default: prd only)"
+}
+
+variable "d1_export_token" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "Export-only Cloudflare API token for the daily D1 backup Workflow"
 }
 
 variable "compatibility_date" {
@@ -97,10 +110,11 @@ variable "compatibility_date" {
 }
 
 locals {
-  is_prd      = var.env == "prd"
-  script_name = local.is_prd ? "ai-job-search-dashboard" : "ai-job-search-dashboard-${var.env}"
-  label       = local.is_prd ? "" : " (${var.env})"
-  team_domain = var.manage_org ? cloudflare_zero_trust_organization.org[0].auth_domain : var.team_domain
+  is_prd          = var.env == "prd"
+  backups_enabled = var.enable_backups != null ? var.enable_backups : local.is_prd
+  script_name     = local.is_prd ? "ai-job-search-dashboard" : "ai-job-search-dashboard-${var.env}"
+  label           = local.is_prd ? "" : " (${var.env})"
+  team_domain     = var.manage_org ? cloudflare_zero_trust_organization.org[0].auth_domain : var.team_domain
 }
 
 # The records live in D1; artifacts live in R2. Both are named <purpose>-<env> and protected from deletion: a
@@ -121,6 +135,41 @@ resource "cloudflare_r2_bucket" "files" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# Daily D1 SQL dumps land here (prd by default). Kept separate from the pack
+# bucket so an off-site copy (TrueNAS Cloud Sync, docs/records.md) can use a
+# read-only token scoped to dumps only; the pack bucket is rebuildable from git.
+resource "cloudflare_r2_bucket" "backups" {
+  count      = local.backups_enabled ? 1 : 0
+  account_id = var.account_id
+  name       = "job-search-backups-${var.env}"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Dumps expire after 30 days in R2; the archival copy on the NAS is the
+# long-lived history. Abandoned multipart uploads are cleaned up after 7 days.
+resource "cloudflare_r2_bucket_lifecycle" "backups" {
+  count       = local.backups_enabled ? 1 : 0
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.backups[0].name
+
+  rules = [{
+    id      = "expire-daily-d1-dumps-30d"
+    enabled = true
+    conditions = {
+      prefix = "backups/"
+    }
+    delete_objects_transition = {
+      condition = { type = "Age", max_age = 2592000 }
+    }
+    abort_multipart_uploads_transition = {
+      condition = { type = "Age", max_age = 604800 }
+    }
+  }]
 }
 
 # The service token that record writers (harnesses, the CLI) use. Access verifies it like any other login; the
@@ -185,7 +234,7 @@ resource "cloudflare_zero_trust_access_application" "dashboard" {
 resource "cloudflare_workers_script" "dashboard" {
   account_id         = var.account_id
   script_name        = local.script_name
-  main_module        = "worker.js"
+  main_module        = "entry.js"
   content            = fileexists("${path.module}/${var.worker_bundle}") ? file("${path.module}/${var.worker_bundle}") : "export default { fetch: () => new Response('Not bundled', { status: 503 }) };"
   compatibility_date = var.compatibility_date
 
@@ -196,14 +245,44 @@ resource "cloudflare_workers_script" "dashboard" {
     }
   }
 
-  bindings = [
-    { type = "assets", name = "ASSETS" },
-    { type = "d1", name = "DB", id = cloudflare_d1_database.data.id },
-    { type = "r2_bucket", name = "FILES", bucket_name = cloudflare_r2_bucket.files.name },
-    { type = "plain_text", name = "CF_ACCESS_TEAM_DOMAIN", text = local.team_domain },
-    { type = "plain_text", name = "CF_ACCESS_AUD", text = cloudflare_zero_trust_access_application.dashboard.aud },
-    { type = "plain_text", name = "CF_ACCESS_SERVICE_TOKEN_CLIENT_ID", text = cloudflare_zero_trust_access_service_token.records.client_id },
-  ]
+  # Backup bindings are conditional (concat) so stg without backups, and a prd
+  # deploy before the export-only token is minted, still validate and apply.
+  # The Workflow binding passes the workflow name as a plain string: referring
+  # to cloudflare_workflow.d1_backup.workflow_name here would be circular,
+  # because that resource's script_name depends on this script.
+  bindings = concat(
+    [
+      { type = "assets", name = "ASSETS" },
+      { type = "d1", name = "DB", id = cloudflare_d1_database.data.id },
+      { type = "r2_bucket", name = "FILES", bucket_name = cloudflare_r2_bucket.files.name },
+      { type = "plain_text", name = "CF_ACCESS_TEAM_DOMAIN", text = local.team_domain },
+      { type = "plain_text", name = "CF_ACCESS_AUD", text = cloudflare_zero_trust_access_application.dashboard.aud },
+      { type = "plain_text", name = "CF_ACCESS_SERVICE_TOKEN_CLIENT_ID", text = cloudflare_zero_trust_access_service_token.records.client_id },
+    ],
+    local.backups_enabled ? [
+      { type = "r2_bucket", name = "BACKUPS", bucket_name = cloudflare_r2_bucket.backups[0].name },
+      { type = "workflow", name = "D1_BACKUP_WORKFLOW", workflow_name = "job-search-d1-backup-${var.env}", class_name = "D1BackupWorkflow" },
+      { type = "plain_text", name = "CF_ACCOUNT_ID", text = var.account_id },
+      { type = "plain_text", name = "CF_D1_DATABASE_ID", text = cloudflare_d1_database.data.id },
+    ] : [],
+    local.backups_enabled && var.d1_export_token != "" ? [
+      { type = "secret_text", name = "CF_D1_EXPORT_TOKEN", text = var.d1_export_token },
+    ] : [],
+  )
+}
+
+# The daily backup Workflow (04:00 UTC). Runs the D1BackupWorkflow class from
+# the dashboard script; the class exports a SQL dump to the backups bucket.
+resource "cloudflare_workflow" "d1_backup" {
+  count         = local.backups_enabled ? 1 : 0
+  account_id    = var.account_id
+  workflow_name = "job-search-d1-backup-${var.env}"
+  script_name   = cloudflare_workers_script.dashboard.script_name
+  class_name    = "D1BackupWorkflow"
+
+  schedules = [{
+    cron = "0 4 * * *"
+  }]
 }
 
 # Only reachable on the custom domain, which sits behind Access: no workers.dev URL and no preview URLs.
@@ -241,6 +320,14 @@ output "d1_database_name" {
 
 output "files_bucket_name" {
   value = cloudflare_r2_bucket.files.name
+}
+
+output "backups_bucket_name" {
+  value = local.backups_enabled ? cloudflare_r2_bucket.backups[0].name : null
+}
+
+output "backup_workflow_name" {
+  value = local.backups_enabled ? cloudflare_workflow.d1_backup[0].workflow_name : null
 }
 
 output "service_token_client_id" {
