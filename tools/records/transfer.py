@@ -6,9 +6,9 @@ An archive is a directory of JSONL collections plus a manifest:
 
 The manifest records the format version, export time, source (`api` or
 `file`), per-collection row counts and the SHA-256 of every JSONL file, so an
-archive can be checked before anything is imported from it. Live import into
-the API (jobs/events/kv batch uploads) arrives in later phases; this module
-verifies and summarises without mutating API state.
+archive can be checked before anything is imported from it. A live import
+uploads jobs, kv rows, events and their folded role projections; a dry run
+(or a file-backend import) only verifies and summarises.
 """
 from __future__ import annotations
 
@@ -92,6 +92,28 @@ def _api_jobs(client: RecordsClient):
     return rows, True
 
 
+def _api_events(client: RecordsClient):
+    """All events via since_seq pagination; a 404 means the route is not built yet."""
+    try:
+        _head_seq, rows = client.iter_all_events()
+    except RecordsError as exc:
+        if exc.status == 404:
+            return [], False
+        raise
+    return list(rows), True
+
+
+def _api_roles(client: RecordsClient):
+    """All role projections; a 404 means the route is not built yet."""
+    try:
+        rows = client.list_roles()
+    except RecordsError as exc:
+        if exc.status == 404:
+            return [], False
+        raise
+    return list(rows), True
+
+
 def _api_collections(client: RecordsClient):
     collections = {}
     available = {}
@@ -100,10 +122,15 @@ def _api_collections(client: RecordsClient):
     jobs, ok = _api_jobs(client)
     collections["jobs"] = jobs
     available["jobs"] = ok
-    for name in ("events", "roles", "kv"):
-        rows, ok = _fetch_optional(client, name)
-        collections[name] = rows
-        available[name] = ok
+    events, ok = _api_events(client)
+    collections["events"] = events
+    available["events"] = ok
+    roles, ok = _api_roles(client)
+    collections["roles"] = roles
+    available["roles"] = ok
+    rows, ok = _fetch_optional(client, "kv")
+    collections["kv"] = rows
+    available["kv"] = ok
     return collections, available
 
 
@@ -307,22 +334,70 @@ def _job_op(row):
     return {"op": "upsert", "key": row["key"], "entry": entry}
 
 
+def _import_archive_events(client: RecordsClient, rows) -> tuple:
+    """Validate archived events and post the not-yet-present ones with folded roles."""
+    import sys
+
+    tools_dir = str(Path(__file__).resolve().parents[1])
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import tracker
+
+    normalized = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        item = {c: ("" if row.get(c) is None else str(row.get(c))) for c in tracker.EVENT_COLUMNS}
+        if not (item["date"] and item["id"] and item["type"]):
+            continue  # not an event row (e.g. a stub CSV an archive counted but never folded)
+        if isinstance(row.get("seq"), int) and not isinstance(row.get("seq"), bool):
+            item["seq"] = row["seq"]
+        normalized.append(item)
+    if not normalized:
+        return 0, 0
+    ordered = tracker.sort_events_chronological(normalized)
+    errs = tracker.validate(ordered)
+    if errs:
+        raise TransferError("archived events do not validate:\n" + "\n".join(errs))
+    final_roles, _ = tracker.fold(ordered)
+
+    head_seq, existing = client.iter_all_events()
+    existing_seqs = {r.get("seq") for r in existing if isinstance(r, dict) and isinstance(r.get("seq"), int)}
+    if head_seq == 0:
+        fresh = ordered
+    else:
+        fresh = [r for r in ordered if isinstance(r.get("seq"), int) and r["seq"] not in existing_seqs]
+    if not fresh:
+        return 0, 0
+    posted = [{c: str(r.get(c, "")) for c in tracker.EVENT_COLUMNS} for r in fresh]
+    for start in range(0, len(posted), 500):
+        chunk = posted[start:start + 500]
+        is_last = start + 500 >= len(posted)
+        response = client.post_events(head_seq, chunk, final_roles if is_last else [])
+        if isinstance(response, dict) and isinstance(response.get("head_seq"), int):
+            head_seq = response["head_seq"]
+        else:
+            head_seq += len(chunk)
+    return len(posted), len(final_roles)
+
+
 def import_archive(
     archive_dir: Path,
     client: Optional[RecordsClient] = None,
     *,
     dry_run: bool = False,
 ) -> dict:
-    """Verify an archive and, for a live API import, upload jobs and kv rows.
+    """Verify an archive and, for a live API import, upload jobs, kv rows, events and roles.
 
-    Events stay untouched until a later phase. A dry run (or a file-backend
-    import) only verifies and summarises, exactly as before.
+    A dry run (or a file-backend import) only verifies and summarises.
     """
     manifest = verify_manifest(archive_dir)
     counts = _archive_counts(Path(archive_dir))
     applied = False
     jobs_imported = 0
     kv_imported = 0
+    events_imported = 0
+    roles_imported = 0
     if client is not None and not dry_run:
         job_ops = [op for op in (_job_op(row) for row in _read_jsonl(archive_dir, "jobs")) if op is not None]
         for start in range(0, len(job_ops), 100):
@@ -338,6 +413,7 @@ def import_archive(
             value = row["value"] if "value" in row else row
             client.put_kv(ns, key, value)
             kv_imported += 1
+        events_imported, roles_imported = _import_archive_events(client, _read_jsonl(archive_dir, "events"))
         applied = True
     return {
         "ok": True,
@@ -345,6 +421,8 @@ def import_archive(
         "applied": applied,
         "jobs_imported": jobs_imported,
         "kv_imported": kv_imported,
+        "events_imported": events_imported,
+        "roles_imported": roles_imported,
         "source": manifest.get("source"),
         "exported_at": manifest.get("exported_at"),
         "counts": counts,
@@ -365,9 +443,10 @@ def _snapshot(client: RecordsClient) -> dict:
     counts = {"files": len(files)}
     jobs, jobs_available = _api_jobs(client)
     counts["jobs"] = len(jobs) if jobs_available else None
-    for name in ("events", "roles"):
-        rows, available = _fetch_optional(client, name)
-        counts[name] = len(rows) if available else None
+    events, events_available = _api_events(client)
+    counts["events"] = len(events) if events_available else None
+    roles, roles_available = _api_roles(client)
+    counts["roles"] = len(roles) if roles_available else None
     return {
         "schema_version": schema_version,
         "files_count": len(files),

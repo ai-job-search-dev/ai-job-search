@@ -3,8 +3,10 @@
 
 import { authenticateRequest, createAccessVerifier } from "./auth.mjs";
 import { HttpError, errorResponse, getSchemaVersion, jsonResponse } from "./db.mjs";
+import { handleEventsRequest } from "./routes/events.mjs";
 import { handleFilesRequest } from "./routes/files.mjs";
 import { handleJobsRequest } from "./routes/jobs.mjs";
+import { handleRolesRequest } from "./routes/roles.mjs";
 import { handleKvRequest } from "./routes/kv.mjs";
 import { readBackupStatus } from "./backup.mjs";
 
@@ -52,6 +54,14 @@ export function createWorker({ verifier, fetchFn } = {}) {
 
         if (pathname.startsWith("/api/kv/")) {
           return await handleKvRequest(request, env, pathname);
+        }
+
+        if (pathname === "/api/events") {
+          return await handleEventsRequest(request, env, pathname, auth);
+        }
+
+        if (pathname === "/api/roles" || pathname.startsWith("/api/roles/")) {
+          return await handleRolesRequest(request, env, pathname);
         }
 
         if (pathname === "/api/files" || pathname.startsWith("/api/files/")) {

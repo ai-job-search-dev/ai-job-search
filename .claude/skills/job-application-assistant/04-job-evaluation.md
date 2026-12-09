@@ -276,3 +276,7 @@ Before writing the application, consider whether the candidate should call the c
 - The call's purpose is **gathering information**, not delivering a pitch
 - Take notes - use what you learn to tailor the application
 - Reference the conversation naturally in the cover letter ("After speaking with [name], I was especially drawn to...")
+
+## Records API (when RECORDS_URL is set)
+
+When `RECORDS_URL` is set, the records behind an evaluation are read with `python3 tools/records.py jobs get <key>` for the posting record and `python3 tools/records.py kv get company_research <slug>` for the Company Research Cache (written back with `kv put company_research <slug>` after fresh research, same schema and TTL). Scoring, the gates and the cache rules in this framework are unchanged; unset, the local `company_research/<slug>.json` files remain the cache.

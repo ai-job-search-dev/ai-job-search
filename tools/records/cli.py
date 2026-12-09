@@ -197,6 +197,22 @@ def _local_jobs(args) -> dict:
 
 
 def cmd_import(args: argparse.Namespace) -> int:
+    if getattr(args, "events", None):
+        from .events_store import import_events_csv
+
+        client = _optional_client()
+        if client is None and not args.dry_run:
+            raise ConfigError("RECORDS_URL is not set (required for import --events)")
+        summary = import_events_csv(
+            Path(args.events), client, root=ROOT, dry_run=args.dry_run,
+            backfill_job_key=not getattr(args, "no_backfill_job_key", False),
+        )
+        if args.json:
+            _print_json(summary)
+        else:
+            verb = "would import" if summary["dry_run"] else "imported"
+            print(f"records: {verb} {summary['events']} events from {args.events}; unmatched_roles={summary['unmatched_roles']}")
+        return 0
     if getattr(args, "seen_jobs", None):
         client = _optional_client()
         summary = import_seen_jobs(Path(args.seen_jobs), client, dry_run=args.dry_run)
@@ -330,6 +346,220 @@ def cmd_kv_delete(args: argparse.Namespace) -> int:
     return 0
 
 
+def _tracker():
+    tools_dir = str(Path(__file__).resolve().parents[1])
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import tracker
+
+    return tracker
+
+
+def _tracker_submit():
+    tools_dir = str(Path(__file__).resolve().parents[1])
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import tracker_submit
+
+    return tracker_submit
+
+
+def _call_tracker(fn):
+    try:
+        return fn()
+    except SystemExit as exc:
+        raise RecordsError(str(exc), status=400, error="invalid_event") from exc
+
+
+def _resolve_rid(t, rid_arg):
+    roles = _call_tracker(lambda: t.load_roles())
+    return _call_tracker(lambda: t.find_id(roles, rid_arg)), roles
+
+
+def _event_item(on, rid, typ, **kw):
+    item = {"date": on, "id": rid, "type": typ, "company": "", "role": "", "field": "", "value": "", "note": "", "artifact": "", "commit": ""}
+    item.update(kw)
+    return item
+
+
+def cmd_event_add(args: argparse.Namespace) -> int:
+    t = _tracker()
+    rid = t.make_key(args.company, args.role)
+    on = args.date or t.today()
+    items = [_event_item(on, rid, "found", company=args.company, role=args.role)]
+    for field in ("url", "source", "region", "comp", "notes", "flags", "job_key"):
+        value = getattr(args, field, None)
+        if value is not None:
+            items.append(_event_item(on, rid, "set", field=field, value=str(value)))
+    for field in ("fit", "priority", "location_mode", "work_auth"):
+        value = getattr(args, field, None)
+        if value is not None:
+            items.append(_event_item(on, rid, "set", field=field, value=str(value)))
+    roles = _call_tracker(lambda: t.append_events(t.DEFAULT_EVENTS, items))
+    role = next(r for r in roles if r["id"] == rid)
+    if args.json:
+        _print_json(role)
+    else:
+        print(f"records: event add {rid} status={role['status']}")
+    return 0
+
+
+def cmd_event_set(args: argparse.Namespace) -> int:
+    t = _tracker()
+    rid, _roles = _resolve_rid(t, args.id)
+    on = args.date or t.today()
+    items = []
+    for pair in args.pairs:
+        field, sep, value = pair.partition("=")
+        if not sep:
+            raise RecordsError(f"expected field=value, got {pair!r}", status=400, error="invalid_event")
+        items.append(_event_item(on, rid, "set", field=field, value=value))
+    roles = _call_tracker(lambda: t.append_events(t.DEFAULT_EVENTS, items))
+    role = next(r for r in roles if r["id"] == rid)
+    if args.json:
+        _print_json(role)
+    else:
+        print(f"records: event set {rid} -> {role['status']}")
+    return 0
+
+
+def cmd_event_record(args: argparse.Namespace) -> int:
+    t = _tracker()
+    rid, _roles = _resolve_rid(t, args.id)
+    on = args.date or t.today()
+    item = _event_item(
+        on, rid, args.type,
+        value=args.value or "", note=args.note or "", artifact=args.artifact or "", commit=args.commit or "",
+    )
+    roles = _call_tracker(lambda: t.append_events(t.DEFAULT_EVENTS, [item]))
+    role = next(r for r in roles if r["id"] == rid)
+    if args.json:
+        _print_json(role)
+    else:
+        print(f"records: event record {rid} {args.type} -> {role['status']}")
+    return 0
+
+
+def cmd_event_retract(args: argparse.Namespace) -> int:
+    from .events_store import retract_event
+
+    t = _tracker()
+    rid, _roles = _resolve_rid(t, args.id)
+    client = _optional_client()
+    role = _call_tracker(lambda: retract_event(t.DEFAULT_EVENTS, rid, args.seq, args.note, on=args.date, client=client))
+    if args.json:
+        _print_json(role or {"id": rid, "retracted_seq": args.seq})
+    else:
+        print(f"records: event retract {rid} seq={args.seq}")
+    return 0
+
+
+def cmd_submit_record(args: argparse.Namespace) -> int:
+    t = _tracker()
+    ts = _tracker_submit()
+    on = args.date or t.today()
+    done = _call_tracker(lambda: ts.submit(t.DEFAULT_EVENTS, t.DEFAULT_CSV, args.id, on, args.note or "", args.artifact or "", args.commit or ""))
+    if args.json:
+        _print_json(done)
+    else:
+        applied_on = next((a["date"] for a in done.get("actions", []) if a["type"] == "applied"), "")
+        print(f"records: submit {done['id']} status={done['status']} applied_on={applied_on}")
+    return 0
+
+
+def _roles_data(args):
+    t = _tracker()
+    client = _optional_client()
+    statuses = getattr(args, "status", None) or []
+    if client is not None:
+        if len(statuses) == 1:
+            roles = client.list_roles(status=statuses[0], job_key=getattr(args, "job_key", None))
+        else:
+            roles = client.list_roles(job_key=getattr(args, "job_key", None))
+            if statuses:
+                roles = [r for r in roles if r.get("status") in statuses]
+    else:
+        roles = _call_tracker(lambda: t.load_roles())
+        if statuses:
+            roles = [r for r in roles if r.get("status") in statuses]
+        job_key = getattr(args, "job_key", None)
+        if job_key:
+            roles = [r for r in roles if r.get("job_key") == job_key]
+    if getattr(args, "open", False):
+        final = set(t.FINAL)
+        roles = [r for r in roles if r.get("status") not in final]
+    return roles
+
+
+def cmd_roles_list(args: argparse.Namespace) -> int:
+    roles = _roles_data(args)
+    if args.json:
+        _print_json({"roles": roles})
+    else:
+        for r in roles:
+            print(f"{r.get('status', ''):<12} {str(r.get('fit') or '-'):>3}  {r.get('company', '')} | {r.get('role', '')}  [{r.get('id', '')}]")
+    return 0
+
+
+def cmd_roles_get(args: argparse.Namespace) -> int:
+    t = _tracker()
+    client = _optional_client()
+    if client is not None:
+        try:
+            role = client.get_role(args.id)
+        except RecordsError as exc:
+            if exc.status != 404:
+                raise
+            rid, roles = _resolve_rid(t, args.id)
+            role = next(r for r in roles if r["id"] == rid)
+    else:
+        rid, roles = _resolve_rid(t, args.id)
+        role = next(r for r in roles if r["id"] == rid)
+    if args.json:
+        _print_json(role)
+    else:
+        print(json.dumps(role, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_rebuild_roles(args: argparse.Namespace) -> int:
+    from .events_store import rebuild_roles_api
+
+    summary = rebuild_roles_api(_require_client())
+    data = {k: v for k, v in summary.items() if k != "roles"}
+    if args.json:
+        _print_json(data)
+    else:
+        print(f"records: rebuilt {summary['count']} roles at head_seq={summary['head_seq']}")
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    from .report_gen import generate_and_publish_report
+
+    summary = generate_and_publish_report(ROOT, _optional_client(), out_dir=Path(args.out) if getattr(args, "out", None) else None)
+    data = {k: v for k, v in summary.items() if k not in ("data", "html")}
+    if args.json:
+        _print_json(data)
+    else:
+        print(f"records: report rows={summary['rows']} sent={summary['sent']} uploaded={len(summary['uploaded'])}")
+    return 0
+
+
+def cmd_seed_demo(args: argparse.Namespace) -> int:
+    from .events_store import seed_demo_data
+
+    client = _optional_client()
+    if client is None and not args.dry_run:
+        raise ConfigError("RECORDS_URL is not set (required for seed-demo)")
+    summary = seed_demo_data(ROOT, client, dry_run=args.dry_run)
+    if args.json:
+        _print_json(summary)
+    else:
+        print(f"records: seed-demo jobs={summary['jobs']} roles={summary['roles']} events={summary['events']} seeded_events={str(summary['seeded_events']).lower()}")
+    return 0
+
+
 def cmd_pull(args: argparse.Namespace) -> int:
     client = _require_client()
     summary = pull_jobs(_state_path(args), client)
@@ -379,6 +609,20 @@ def cmd_publish(args: argparse.Namespace) -> int:
         paths = [Path(path) for path in args.paths]
         summary = publish_paths(ROOT, paths, client, dry_run=args.dry_run)
 
+    if not summary.get("dry_run"):
+        touched_outcome = any(
+            isinstance(item, dict)
+            and (item.get("doc") == "outcome.md" or str(item.get("r2_key", "")).endswith("/outcome.md"))
+            for item in summary.get("items", [])
+        )
+        if touched_outcome:
+            try:
+                from .report_gen import generate_and_publish_report
+
+                generate_and_publish_report(ROOT, client)
+            except Exception as exc:  # noqa: BLE001 - the publish succeeded; the report is best-effort here
+                print(f"records: warning: report generation failed after publish: {exc}", file=sys.stderr)
+
     if args.json:
         _print_json(summary)
     else:
@@ -418,6 +662,8 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--from", dest="from_dir", help="archive directory to verify/import")
     source.add_argument("--seen-jobs", dest="seen_jobs", help="seen_jobs.json file to import as jobs")
     source.add_argument("--research-dir", dest="research_dir", help="directory of *.json research files to import as kv")
+    source.add_argument("--events", help="events.csv log to validate and upload as events + roles")
+    import_cmd.add_argument("--no-backfill-job-key", action="store_true", help="do not match roles to jobs by URL for job_key")
     import_cmd.add_argument("--dry-run", action="store_true", help="verify and summarise only")
     import_cmd.add_argument("--json", action="store_true", help="machine-readable output")
     import_cmd.set_defaults(func=cmd_import)
@@ -492,6 +738,84 @@ def build_parser() -> argparse.ArgumentParser:
     watch.add_argument("--interval", type=float, default=1.0, help="seconds between scans")
     watch.add_argument("--once", action="store_true", help="run a single cycle and exit")
     watch.set_defaults(func=cmd_watch)
+
+    tracker_mod = _tracker()
+    event_record_types = [t for t in tracker_mod.EVENT_TYPES if t not in ("found", "set")]
+    event = sub.add_parser("event", help="append events to the log (API when configured, else the local file)")
+    event_sub = event.add_subparsers(dest="event_command", required=True)
+    event_add = event_sub.add_parser("add", help="found a new role, with optional fields")
+    event_add.add_argument("--company", required=True)
+    event_add.add_argument("--role", required=True)
+    event_add.add_argument("--date")
+    event_add.add_argument("--url")
+    event_add.add_argument("--fit", type=int)
+    event_add.add_argument("--job-key", dest="job_key")
+    for field in ("source", "region", "comp", "notes", "flags"):
+        event_add.add_argument(f"--{field}")
+    event_add.add_argument("--priority", choices=tracker_mod.PRIORITIES)
+    event_add.add_argument("--location-mode", choices=tracker_mod.LOCATION_MODES)
+    event_add.add_argument("--work-auth", choices=tracker_mod.WORK_AUTH)
+    event_add.add_argument("--json", action="store_true", help="machine-readable output")
+    event_add.set_defaults(func=cmd_event_add)
+    event_set = event_sub.add_parser("set", help="set editable fields on a role")
+    event_set.add_argument("id")
+    event_set.add_argument("pairs", nargs="+", help="field=value pairs")
+    event_set.add_argument("--date")
+    event_set.add_argument("--json", action="store_true", help="machine-readable output")
+    event_set.set_defaults(func=cmd_event_set)
+    event_record = event_sub.add_parser("record", help="record a lifecycle event on a role")
+    event_record.add_argument("id")
+    event_record.add_argument("type", choices=event_record_types)
+    event_record.add_argument("--date")
+    event_record.add_argument("--value", default="")
+    event_record.add_argument("--note", default="")
+    event_record.add_argument("--artifact", default="")
+    event_record.add_argument("--commit", default="")
+    event_record.add_argument("--json", action="store_true", help="machine-readable output")
+    event_record.set_defaults(func=cmd_event_record)
+    event_retract = event_sub.add_parser("retract", help="append a retract event naming a seq to remove")
+    event_retract.add_argument("id")
+    event_retract.add_argument("seq", type=int)
+    event_retract.add_argument("--note", required=True, help="reason for the retraction")
+    event_retract.add_argument("--date")
+    event_retract.add_argument("--json", action="store_true", help="machine-readable output")
+    event_retract.set_defaults(func=cmd_event_retract)
+
+    submit_cmd = sub.add_parser("submit", help="record an application as submitted (applied)")
+    submit_cmd.add_argument("id")
+    submit_cmd.add_argument("--date")
+    submit_cmd.add_argument("--note", default="")
+    submit_cmd.add_argument("--artifact", default="")
+    submit_cmd.add_argument("--commit", default="")
+    submit_cmd.add_argument("--json", action="store_true", help="machine-readable output")
+    submit_cmd.set_defaults(func=cmd_submit_record)
+
+    roles = sub.add_parser("roles", help="list and inspect folded roles")
+    roles_sub = roles.add_subparsers(dest="roles_command", required=True)
+    roles_list = roles_sub.add_parser("list", help="list roles")
+    roles_list.add_argument("--status", nargs="*", help="exact status filter(s)")
+    roles_list.add_argument("--job-key", dest="job_key", help="exact job_key filter")
+    roles_list.add_argument("--open", action="store_true", help="only non-final roles")
+    roles_list.add_argument("--json", action="store_true", help="machine-readable output")
+    roles_list.set_defaults(func=cmd_roles_list)
+    roles_get = roles_sub.add_parser("get", help="show one role")
+    roles_get.add_argument("id")
+    roles_get.add_argument("--json", action="store_true", help="machine-readable output")
+    roles_get.set_defaults(func=cmd_roles_get)
+
+    rebuild = sub.add_parser("rebuild-roles", help="re-fold the event log and replace the role projections")
+    rebuild.add_argument("--json", action="store_true", help="machine-readable output")
+    rebuild.set_defaults(func=cmd_rebuild_roles)
+
+    report = sub.add_parser("report", help="build the dashboard report and publish it when configured")
+    report.add_argument("--out", help="also write report.json/report.html under this directory")
+    report.add_argument("--json", action="store_true", help="machine-readable output")
+    report.set_defaults(func=cmd_report)
+
+    seed = sub.add_parser("seed-demo", help="seed fictional demo jobs, events and report from tracker/examples")
+    seed.add_argument("--dry-run", action="store_true", help="derive the seed, but upload nothing")
+    seed.add_argument("--json", action="store_true", help="machine-readable output")
+    seed.set_defaults(func=cmd_seed_demo)
 
     return parser
 

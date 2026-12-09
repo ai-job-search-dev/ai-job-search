@@ -81,12 +81,23 @@ LEGACY_COLS = ["date", "company", "sector", "role", "role_type", "channel", "sta
                "source", "deadline"]
 LEGACY_CHANNEL = {"linkedin": "portal", "employer_site": "online", "referral": "referral"}
 
+# Statuses that never became an application, so they get no legacy tracker row.
+UNSENT = {"found", "considering", "skipped"}
+# Communication events whose notes belong in the legacy tracker row's notes.
+CONTACT_EVENTS = {"outreach_sent", "response_received", "follow_up_sent", "screen_scheduled"}
+
+
+class TrackerValidationError(SystemExit):
+    """The events log (existing rows plus the new ones) does not validate."""
+
 
 def today() -> str:
     return date.today().isoformat()
 
 
 def is_date(value) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
     try:
         date.fromisoformat(value)
         return True
@@ -96,10 +107,76 @@ def is_date(value) -> bool:
 
 # ---------------------------------------------------------------- log I/O
 
+def _default_api_mode(path: Path = DEFAULT_EVENTS) -> bool:
+    """True when the caller targets the default events path and RECORDS_URL is set.
+
+    Tests pass explicit temp paths, so they keep exercising the file backend
+    even in a shell where RECORDS_URL happens to be exported.
+    """
+    try:
+        from records.config import is_api_enabled
+    except Exception:  # noqa: BLE001 - the records package is optional here
+        return False
+    if not is_api_enabled():
+        return False
+    try:
+        return Path(path).resolve() == Path(DEFAULT_EVENTS).resolve()
+    except OSError:
+        return Path(path) == Path(DEFAULT_EVENTS)
+
+
+def _api_client():
+    from records.client import RecordsClient
+    from records.config import ConfigError, load_config
+
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    if config is None:
+        raise SystemExit("error: RECORDS_URL is not set")
+    return RecordsClient(config)
+
+
+def _api_row_to_event(row: dict) -> dict:
+    out = {c: ("" if row.get(c) is None else str(row.get(c))) for c in EVENT_COLUMNS}
+    seq = row.get("seq")
+    if isinstance(seq, int) and not isinstance(seq, bool):
+        out["seq"] = seq
+        out["_line"] = seq
+    return out
+
+
+def sort_events_chronological(rows: list) -> list:
+    """Rows ordered by (date, seq); file rows without a seq keep their order.
+
+    API reads come back ordered by (date, seq) already. Sorting before
+    validating folds a late backfill (an early date with a high seq) into its
+    chronological slot instead of reporting it as out of order.
+    """
+    indexed = list(enumerate(rows))
+
+    def key(item):
+        index, row = item
+        seq = row.get("seq") if isinstance(row, dict) else None
+        effective = seq if isinstance(seq, int) and not isinstance(seq, bool) else index
+        return (str(row.get("date", "")), effective)
+
+    return [row for _, row in sorted(indexed, key=key)]
+
+
 def read_events(path: Path = DEFAULT_EVENTS) -> list:
+    if _default_api_mode(path):
+        from records.client import RecordsError
+
+        try:
+            _, api_rows = _api_client().iter_all_events()
+        except RecordsError as exc:
+            raise SystemExit(f"error: {exc}") from exc
+        return [_api_row_to_event(row) for row in api_rows if isinstance(row, dict)]
     if not Path(path).exists():
         return []
-    with open(path, encoding="utf-8", newline="") as fh:
+    with open(path, encoding="utf-8-sig", newline="") as fh:
         rd = csv.DictReader(fh)
         if rd.fieldnames != EVENT_COLUMNS:
             raise SystemExit(f"error: {path}: header must be {','.join(EVENT_COLUMNS)}")
@@ -112,23 +189,80 @@ def read_events(path: Path = DEFAULT_EVENTS) -> list:
         return rows
 
 
-def write_events(rows: list, path: Path = DEFAULT_EVENTS) -> None:
+def write_text_atomic(path: Path, text: str) -> None:
+    """Write text via a `.part` sibling replaced atomically, so a crash mid-write never truncates the log."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=EVENT_COLUMNS, lineterminator="\n", extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text(text, encoding="utf-8", newline="")
+    os.replace(tmp, path)
+
+
+def write_events(rows: list, path: Path = DEFAULT_EVENTS) -> None:
+    path = Path(path)
+    buf = StringIO()
+    w = csv.DictWriter(buf, fieldnames=EVENT_COLUMNS, lineterminator="\n", extrasaction="ignore")
+    w.writeheader()
+    w.writerows(rows)
+    write_text_atomic(path, buf.getvalue())
 
 
 # ---------------------------------------------------------------- folding
 
 def fold(rows: list) -> tuple:
-    """Fold the event log into role dicts. Returns (roles, errors); roles are sorted by id."""
+    """Fold the event log into role dicts. Returns (roles, errors); roles are sorted by id.
+
+    Two passes: pass 1 validates every `retract` row (its note is the reason, its
+    value -- or note -- names the target seq) and collects the seqs it removes;
+    pass 2 folds the surviving rows in the given order, skipping retracted rows
+    and the retract rows themselves, so a retracted event never takes effect.
+    """
+    rows = list(rows)
     roles: dict = {}
     errs: list = []
-    for row in rows:
-        where = f"line {row.get('_line', '?')}"
+    # Effective seq: the API seq when present, else the 1-based log position.
+    effective_seqs = []
+    for index, row in enumerate(rows, start=1):
+        seq = row.get("seq") if isinstance(row, dict) else None
+        effective_seqs.append(seq if isinstance(seq, int) and not isinstance(seq, bool) else index)
+    by_seq = {}
+    for seq, row in zip(effective_seqs, rows):
+        by_seq.setdefault(seq, row)
+    retracted: set = set()
+    for seq, row in zip(effective_seqs, rows):
+        if not isinstance(row, dict) or str(row.get("type", "")).strip() != "retract":
+            continue
+        where = f"line {row.get('_line', row.get('seq', '?'))}"
+        rid = str(row.get("id", "")).strip()
+        note = str(row.get("note", "")).strip()
+        if not note:
+            errs.append(f"{where}: {rid}: retract requires a note (the reason for the retraction)")
+        raw_target = str(row.get("value", "")).strip() or note
+        if not re.fullmatch(r"\d+", raw_target) or int(raw_target) <= 0:
+            errs.append(f"{where}: {rid}: retract value must be the positive integer seq to retract")
+            continue
+        target = int(raw_target)
+        target_row = by_seq.get(target)
+        if target_row is None:
+            errs.append(f"{where}: {rid}: retract target seq {target} does not exist")
+            continue
+        if target >= seq:
+            errs.append(f"{where}: {rid}: retract target seq {target} must name an earlier event")
+            continue
+        if str(target_row.get("type", "")).strip() == "retract":
+            errs.append(f"{where}: {rid}: cannot retract a retract event (seq {target})")
+            continue
+        if str(target_row.get("id", "")).strip() != rid:
+            errs.append(f"{where}: {rid}: retract target seq {target} belongs to a different role")
+            continue
+        if target in retracted:
+            errs.append(f"{where}: {rid}: seq {target} is already retracted")
+            continue
+        retracted.add(target)
+    for row, effective_seq in zip(rows, effective_seqs):
+        if effective_seq in retracted:
+            continue
+        where = f"line {row.get('_line', row.get('seq', '?'))}"
         rid, typ, on = row["id"].strip(), row["type"].strip(), row["date"].strip()
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,127}", rid):
             errs.append(f"{where}: id {rid!r} must be lowercase letters, digits, _ or - (max 128)")
@@ -139,6 +273,8 @@ def fold(rows: list) -> tuple:
         if not is_date(on):
             errs.append(f"{where}: {rid}: date must be YYYY-MM-DD")
             continue
+        if typ == "retract":
+            continue  # pass 1 already applied (or rejected) its effect
         r = roles.get(rid)
         if typ == "found":
             if r is not None:
@@ -198,6 +334,8 @@ def validate_role(r: dict) -> list:
     rid = r["id"]
     errs = []
     st = r["status"]
+    if not r.get("company") or not r.get("role"):
+        errs.append(f"{rid}: company and role are required")
     for k, allowed in ENUM_FIELDS.items():
         if r.get(k) is not None and r[k] not in allowed:
             errs.append(f"{rid}: {k} {r[k]!r} not in {allowed}")
@@ -207,7 +345,7 @@ def validate_role(r: dict) -> list:
     for k in INT_FIELDS - {"fit"}:
         if r.get(k) is not None and not isinstance(r[k], int):
             errs.append(f"{rid}: {k} must be an integer (annual base)")
-    if r.get("comp_min") is not None and r.get("comp_max") is not None and r["comp_min"] > r["comp_max"]:
+    if isinstance(r.get("comp_min"), int) and isinstance(r.get("comp_max"), int) and r["comp_min"] > r["comp_max"]:
         errs.append(f"{rid}: comp_min exceeds comp_max")
     if (r.get("comp_min") or r.get("comp_max")) and not r.get("comp_currency"):
         errs.append(f"{rid}: comp_currency required with numeric comp")
@@ -231,6 +369,20 @@ def validate(rows: list) -> list:
 
 
 def load_roles(path: Path = DEFAULT_EVENTS) -> list:
+    if _default_api_mode(path):
+        from records.client import RecordsError
+
+        try:
+            api_roles = _api_client().list_roles()
+        except RecordsError as exc:
+            if exc.status != 404:
+                raise SystemExit(f"error: {exc}") from exc
+            api_roles = []
+        if api_roles:
+            # The stored projections are the folded role dicts plus head_seq.
+            return [{k: v for k, v in role.items() if k != "head_seq"} for role in api_roles if isinstance(role, dict)]
+        # Empty projections with events present (or a pre-projection server):
+        # folding the validated log yields the same dicts.
     roles, errs = fold(read_events(path))
     if errs:
         raise SystemExit("error: invalid events log\n" + "\n".join(errs))
@@ -243,17 +395,42 @@ def is_open(r: dict) -> bool:
     return r["status"] not in FINAL
 
 
+def one_line(value) -> str:
+    """Collapse whitespace (including line breaks) to single spaces, for one-line CSV/Markdown fields."""
+    return " ".join(str(value or "").split())
+
+
+def legacy_date(r: dict) -> str:
+    """The legacy row date: when the role first reached drafted/applied, else when it was found."""
+    return next((h["date"] for h in r.get("history", []) if h.get("status") in ("drafted", "applied")), r.get("found_on", ""))
+
+
+def legacy_notes(r: dict) -> str:
+    """CSV-safe notes for the legacy row: the role's notes, then dated contact-event notes.
+
+    Commas, double quotes and line breaks are removed (the rule the hand-written
+    tracker writers follow), so the note can never split or end the row.
+    """
+    parts = []
+    base = one_line(str(r.get("notes", "")).replace(",", "").replace('"', ""))
+    if base:
+        parts.append(base)
+    for ev in r.get("events", []):
+        if ev.get("type") in CONTACT_EVENTS and ev.get("note"):
+            parts.append(one_line(f"{ev.get('date', '')} {ev['type']}: {str(ev['note']).replace(',', '').replace(chr(34), '')}"))
+    return "; ".join(parts)
+
+
 def legacy_rows(roles: list) -> list:
     """Rows for upstream's job_search_tracker.csv (roles that reached drafted or later)."""
     out = []
     for r in roles:
-        if r["status"] in ("found", "considering", "skipped"):
+        if r["status"] in UNSENT:
             continue
-        first = next((h["date"] for h in r["history"] if h["status"] in ("drafted", "applied")), r["found_on"])
-        out.append({"date": first, "company": r["company"], "sector": r.get("sector", ""), "role": r["role"],
+        out.append({"date": legacy_date(r), "company": r["company"], "sector": r.get("sector", ""), "role": r["role"],
                     "role_type": r.get("role_type", ""), "channel": LEGACY_CHANNEL.get(r.get("channel"), "other"),
                     "status": r["status"], "contact_person": r.get("contact", ""),
-                    "fit_rating": r.get("fit", ""), "notes": r.get("notes", ""),
+                    "fit_rating": r.get("fit", ""), "notes": legacy_notes(r),
                     "cv_file": r.get("cv_file", ""), "cover_letter_file": r.get("cover_letter_file", ""),
                     "source": r.get("url", ""), "deadline": r.get("deadline", "")})
     return out
@@ -268,7 +445,7 @@ def legacy_csv(roles: list) -> str:
 
 
 def sync_csv(roles: list, path: Path = DEFAULT_CSV) -> None:
-    Path(path).write_text(legacy_csv(roles), encoding="utf-8", newline="")
+    write_text_atomic(path, legacy_csv(roles))
 
 
 def export_md(roles: list) -> str:
@@ -290,17 +467,58 @@ def export_md(roles: list) -> str:
 
 # ---------------------------------------------------------------- appending
 
+def _normalize_item(item: dict) -> dict:
+    row = {}
+    for column in EVENT_COLUMNS:
+        value = item.get(column, "")
+        row[column] = "" if value is None else str(value)
+    if not row["id"] and item.get("rid") is not None:
+        row["id"] = str(item["rid"])
+    seq = item.get("seq")
+    if isinstance(seq, int) and not isinstance(seq, bool):
+        row["seq"] = seq
+    return row
+
+
+def append_events(path: Path, items: list, *, trigger_report: bool = True) -> list:
+    """Validate then append items; returns the folded roles.
+
+    In default API mode (RECORDS_URL set and `path` is the default events
+    path) the write goes through records.events_store, which re-reads the log,
+    re-validates, posts with the head_seq guard, and retries on 409. Raises
+    TrackerValidationError (a SystemExit) on any validation error.
+    """
+    items = list(items)
+    if _default_api_mode(path):
+        from records.events_store import append_events_api
+
+        result = append_events_api(items, _api_client(), trigger_report=trigger_report)
+        if isinstance(result, dict) and isinstance(result.get("roles"), list):
+            return result["roles"]
+        roles, errs = fold(read_events(path))
+        if errs:
+            raise TrackerValidationError("error: invalid events log\n" + "\n".join(errs))
+        return roles
+    rows = read_events(path)
+    new_rows = []
+    for item in items:
+        row = _normalize_item(item)
+        row["_line"] = len(rows) + len(new_rows) + 2
+        new_rows.append(row)
+    merged = rows + new_rows
+    errs = validate(merged)
+    if errs:
+        raise TrackerValidationError("error: " + "\n".join(errs))
+    write_events(merged, path)
+    return fold(merged)[0]
+
+
 def append_event(path: Path, rid: str, typ: str, on: str, *, company="", role="", field="", value="",
                  note="", artifact="", commit="") -> list:
     """Validate then append one row; returns the folded roles. Raises SystemExit on any error."""
-    rows = read_events(path)
-    rows.append({"date": on, "id": rid, "type": typ, "company": company, "role": role, "field": field,
-                 "value": value, "note": note, "artifact": artifact, "commit": commit, "_line": len(rows) + 2})
-    errs = validate(rows)
-    if errs:
-        raise SystemExit("error: " + "\n".join(errs))
-    write_events(rows, path)
-    return fold(rows)[0]
+    return append_events(path, [{"date": on, "id": rid, "type": typ, "company": company, "role": role,
+                                  "field": field, "value": value, "note": note, "artifact": artifact,
+                                  "commit": commit}])
 
 
 def find_id(roles: list, rid: str) -> str:

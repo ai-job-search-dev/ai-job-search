@@ -243,3 +243,7 @@ If the recorded status is `hired`, congratulate the user warmly first - this is 
 7. **Follow-ups: no new claims.** Every substantive statement in a follow-up or thank-you note comes from the archived submitted materials. Rule 3 applies with no exceptions.
 8. **Maximum two follow-ups per application.** After the second silent follow-up, the honest move is recording the resolution, not persistence.
 9. **Stale sweep: user confirms before writing.** The stale sweep branch never marks applications as no_response automatically. It always presents the qualifying candidate list and waits for explicit user confirmation (all, select, or skip).
+
+## Records API (when RECORDS_URL is set)
+
+When `RECORDS_URL` is set, record the outcome through the records API as well as the files above: `python3 tools/records.py submit <id>` for a submission (this is what `tools/tracker_submit.py submit` routes to), `python3 tools/records.py event record <id> <type>` for other dated events, and `python3 tools/records.py roles list` / `roles get <id>` to see the folded roles. Recording a wrong event is undone with `python3 tools/records.py event retract <id> <seq> --note <reason>`. Without `RECORDS_URL`, `tools/tracker.py` and `tools/tracker_submit.py` remain the path and nothing here changes.

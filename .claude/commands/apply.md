@@ -429,3 +429,12 @@ Check whether the posting or the portal it came from asks for free-text fields t
 ### Next Steps
 - **Submitted?** `/outcome <company>` moves the `drafted` row to `applied` and starts the per-application record that `/setup` later uses to calibrate the fit framework.
 - **Interview scheduled?** `/interview` builds a stage-specific prep pack from this posting and the documents you just created.
+
+## Records API (when RECORDS_URL is set)
+
+When `RECORDS_URL` is set, the records API is the live store and `python3 tools/records.py` is the way in; without it, the local files below work exactly as before.
+
+- Read the posting's record with `python3 tools/records.py jobs get <key>` before evaluating, and note its key.
+- Read cached research with `python3 tools/records.py kv get company_research <slug>`, and write fresh research back with `python3 tools/records.py kv put company_research <slug>` (same slug rule as the cache section above).
+- Record the application with `python3 tools/records.py event add --company <company> --role <role> --url <url> --job-key <key>` (omit `--job-key` when the posting had no jobs record), then `python3 tools/records.py event set <id> field=value` for each further field. The tracker row writing in Step 6b still happens exactly as written there.
+- **Save the evaluation to `documents/applications/<company>_<role>/evaluation.md` and the reviewer critique to `documents/applications/<company>_<role>/review.md`** (creating the pack folder if needed) **before presenting either in chat**, so the pack holds what was actually shown to the user.
