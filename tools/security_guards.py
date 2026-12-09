@@ -112,6 +112,10 @@ ALLOWED_PERMISSIONS = {
     # the script refuses any --out that does not end in .html.
     "Bash(python tools/html_report.py:*)",
     "Bash(python3 tools/html_report.py:*)",
+    # The records CLI: talks to the configured records API (or is a no-op when
+    # RECORDS_URL is unset). Reads and writes only the document trees it names.
+    "Bash(python tools/records.py:*)",
+    "Bash(python3 tools/records.py:*)",
 }
 
 # Rules that must stay in .claude/settings.json permissions.ask. An ask rule

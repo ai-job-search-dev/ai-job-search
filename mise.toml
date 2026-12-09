@@ -37,7 +37,7 @@ depends = ["session:setup"]
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-mods=$(ls tests/test_pii_guard.py tests/test_tracker*.py tests/test_build_report*.py tests/test_html_report*.py 2>/dev/null | sed 's#/#.#; s#\.py$##' || true)
+mods=$(ls tests/test_pii_guard.py tests/test_tracker*.py tests/test_build_report*.py tests/test_html_report*.py tests/test_records*.py 2>/dev/null | sed 's#/#.#; s#\.py$##' || true)
 [ -n "$mods" ] || { echo "no dashboard unit tests found" >&2; exit 1; }
 .session/py/bin/python -m unittest -q $mods
 '''
@@ -50,3 +50,7 @@ run = [
   "mise run test:dashboard",
   "cd app && mise run check",
 ]
+
+[tasks."docs:watch"]
+description = "Watch the application and upskill documents, rebuild changed LaTeX, and publish to the records API when RECORDS_URL is set"
+run = "python3 tools/records.py watch"

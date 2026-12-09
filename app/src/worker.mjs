@@ -2,7 +2,8 @@
 // (the dashboard page) served by the ASSETS binding for everything else.
 
 import { authenticateRequest, createAccessVerifier } from "./auth.mjs";
-import { errorResponse, getSchemaVersion, jsonResponse } from "./db.mjs";
+import { HttpError, errorResponse, getSchemaVersion, jsonResponse } from "./db.mjs";
+import { handleFilesRequest } from "./routes/files.mjs";
 
 const isApiPath = (pathname) => pathname === "/api" || pathname.startsWith("/api/");
 
@@ -16,17 +17,26 @@ export function createWorker({ verifier, fetchFn } = {}) {
       const auth = await authenticateRequest(request, env, accessVerifier);
       if (!auth.ok) return errorResponse(auth.status, auth.error, auth.message);
 
-      if (pathname === "/api/health") {
-        const method = String(request.method || "GET").toUpperCase();
-        if (method !== "GET" && method !== "HEAD") {
-          return errorResponse(405, "method_not_allowed", "Use GET for /api/health.", {}, { allow: "GET, HEAD" });
+      try {
+        if (pathname === "/api/health") {
+          const method = String(request.method || "GET").toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            return errorResponse(405, "method_not_allowed", "Use GET for /api/health.", {}, { allow: "GET, HEAD" });
+          }
+          const schemaVersion = await getSchemaVersion(env.DB);
+          return jsonResponse({
+            ok: true,
+            schema_version: schemaVersion,
+            auth: { kind: auth.principal.isServiceToken ? "service_token" : "browser" },
+          });
         }
-        const schemaVersion = await getSchemaVersion(env.DB);
-        return jsonResponse({
-          ok: true,
-          schema_version: schemaVersion,
-          auth: { kind: auth.principal.isServiceToken ? "service_token" : "browser" },
-        });
+
+        if (pathname === "/api/files" || pathname.startsWith("/api/files/")) {
+          return await handleFilesRequest(request, env, pathname);
+        }
+      } catch (error) {
+        if (error instanceof HttpError) return errorResponse(error.status, error.error, error.message);
+        throw error;
       }
 
       return errorResponse(404, "not_found", `No API route for ${pathname}.`);
