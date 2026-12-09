@@ -163,6 +163,18 @@ npx wrangler d1 migrations apply job-search-data-stg --local
 npx wrangler d1 migrations apply job-search-data-stg --remote
 ```
 
+### 2b. Seed dummy data into `stg` (optional)
+
+After applying the `stg` migrations, populate a dummy-data `stg` environment from the fictional example events so the dashboard shows populated jobs, roles, events, and `global/report.json`:
+
+```bash
+# Point the CLI at the stg dashboard (with its Access service token), then seed:
+export RECORDS_URL=https://<stg-dashboard-host>
+cd app && mise run seed-demo
+```
+
+`seed-demo` is idempotent for events (it imports only into an empty log) and always regenerates and publishes the report. Never run it against `prd`.
+
 ### 3. Read the service token once
 
 ```bash
