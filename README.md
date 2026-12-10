@@ -423,12 +423,14 @@ ai-job-search/
 │   ├── check_upstream_updates.py      # Preview which personalized files an upstream update touches
 │   ├── convert_salary_excel.py        # Convert salary Excel to JSON
 │   ├── fetch_page.py                  # GET-only browser-header retry for 403s (robots.txt enforced)
+│   ├── html_report.py                 # /html-report view: renders the tracker dashboard to HTML
 │   ├── install_portal_clis.py         # Install every discovered portal CLI (bun install)
 │   ├── job_key.py                     # Canonical job key (company + title slug) shared by /scrape and /rank
 │   ├── lint_skills.py                 # CI lint for skills, commands, settings.json
 │   ├── page_decode.py                 # Decode a saved page by its declared charset (EUC-KR, Shift_JIS, ...)
 │   ├── posting_guard.py               # Integrity gate: strip hidden text, flag injection-shaped lines
 │   ├── rank_state.py                  # /rank state: candidates, deadline sweep, apply scores to seen_jobs.json
+│   ├── report_data.py                 # /html-report data layer: tracker read, status buckets, funnel counts
 │   ├── robots_check.py                # Gate the browser-header retry against robots.txt
 │   ├── scrape_state.py                # /scrape state: candidates, store, history over seen_jobs.json
 │   ├── security_guards.py             # CI guards: permission allow/ask/deny, skill grants, gitignore, manifests
