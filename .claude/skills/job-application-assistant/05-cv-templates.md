@@ -1,5 +1,5 @@
 ---
-framework_version: 1.4.12
+framework_version: 1.4.13
 ---
 
 # CV Templates and Tailoring Guide
@@ -51,6 +51,29 @@ A compile that stops on ``! LaTeX Error: File `<file>' not found`` (a `.sty` or 
 % ToUnicode maps to U+1F7E4, so each bullet extracts as an emoji in the PDF
 % text layer that ATS parsers read. Use moderncv.cls's own text bullet instead.
 \renewcommand*{\labelitemi}{\strut\textcolor{color1}{\large\rmfamily\textbullet}}
+% \cventry sizes itself with \maincolumnwidth, which ignores the itemize indent
+% it is called from, so every entry overflowed the right margin by exactly 1em
+% (10.95pt at 11pt, an "Overfull \hbox" per entry). \linewidth is the width
+% actually available inside the item. Same definition as moderncvbodyiii.sty
+% otherwise; etoolbox (\ifboolexpr) is already loaded by moderncv.
+\makeatletter
+\renewcommand*{\cventry}[7][.25em]{%
+  \begin{tabular*}{\linewidth}{l@{\extracolsep{\fill}}r}%
+    \ifboolexpr{%
+      test {\ifstrempty{#4}}
+      and
+      test {\ifstrempty{#5}}}%
+      {}%
+      {{\bfseries #4} & {\bfseries #5}\\}%
+    {\itshape #3\ifstrempty{#6}{}{, #6}} & {\itshape #2}\\%
+  \end{tabular*}%
+  \ifx&#7&%
+  \else{\\%
+    \begin{minipage}{\linewidth}%
+      \small#7%
+    \end{minipage}}\fi%
+  \par\addvspace{#1}}
+\makeatother
 
 \usepackage[utf8]{inputenc}
 % pdflatex fallback only (the documented engine is lualatex, which skips this
