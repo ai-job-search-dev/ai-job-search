@@ -60,6 +60,10 @@ Example with a `Job Search` label: `newer_than:30d -in:sent -in:drafts (label:"J
 
 For each returned thread, inspect its messages' IDs against `state.processed_message_ids`. Skip a thread entirely if every message in it is already processed. For threads with unprocessed messages, call `get_thread` with `messageFormat: FULL_CONTENT` to get full bodies - **classification in Step 5 must never be based on the snippet/subject alone**, since snippets truncate the exact phrase that distinguishes "we'd like to schedule a call" from "thanks for applying."
 
+**Address-source rule:** the `search_threads` results locate messages - they are **never a source for an email address**. The minimal thread view can render an address differently from the message's own headers, so never copy a contact address from those results into notes, contact suggestions, or reply drafts. When a run carries an address forward - the `from <sender>` credit in a Step 7a Notes line, a contact suggestion, a reply draft - take it exactly from the relevant sender or recipient header of the full message this step fetched via `get_thread`, preserving its punctuation. If the full message does not establish the intended address, leave it unresolved - never fall back to the search-results form.
+
+Concretely: given `firstlast@company.example` in the search results and `first.last@company.example` in the sender header, only the dotted form may be carried forward - the two are different addresses, and mail addressed to the wrong one reaches nobody.
+
 ---
 
 ## Step 5: Classify Each Unprocessed Message
