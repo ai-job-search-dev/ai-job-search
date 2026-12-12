@@ -58,7 +58,66 @@ class TestFooterBand(unittest.TestCase):
 
     def test_two_lines_in_band_means_body_text_spilled_in(self):
         """SILENT FAILURE: \\enlargethispage pushing body text over the footer."""
-        self.assertTrue(Page(A4_HEIGHT, [line(50), line(780), line(800)]).footer_crowded)
+        self.assertTrue(
+            Page(A4_HEIGHT, [line(50), line(780), line(800, text="2/2")]).footer_crowded
+        )
+
+
+LETTER_HEIGHT = 792.0  # US Letter
+
+
+def small_margin_page(page_number: str | None) -> Page:
+    """A body set to a 0.64cm (18pt) bottom margin at a 12pt pitch.
+
+    The last body line ends 18pt above the page edge, well inside the old fixed 90pt
+    band that reported every such page as a footer collision.
+    """
+    if page_number is None:
+        body = [line(top, height=9.5) for top in range(30, 763, 12)]  # last top 762 -> bottom 771.5
+        return Page(LETTER_HEIGHT, body)
+    # With a page number the text block ends higher and the number sits in the footskip.
+    body = [line(top, height=9.5) for top in range(30, 751, 12)]  # last top 750 -> bottom 759.5
+    return Page(LETTER_HEIGHT, body + [line(778, height=7.0, text=page_number)])
+
+
+class TestFooterReadFromThePage(unittest.TestCase):
+    """The footer is found on each page, not assumed from a 1in bottom margin."""
+
+    def test_small_bottom_margin_with_a_page_number_passes(self):
+        page = small_margin_page("1/2")
+        self.assertIsNotNone(page.footer)
+        self.assertFalse(page.footer_crowded)
+
+    def test_small_bottom_margin_without_a_page_number_passes(self):
+        page = small_margin_page(None)
+        self.assertIsNone(page.footer)
+        self.assertFalse(page.footer_crowded)
+        self.assertLess(page.bottom_space, 25.0)  # the body runs to the margin, no phantom gap
+
+    def test_small_margin_layout_reports_nothing(self):
+        pages = [small_margin_page("1/2"), small_margin_page("2/2")]
+        with redirect_stdout(io.StringIO()):
+            problems = report(Path("synthetic"), pages)
+        self.assertEqual(problems, [])
+
+    def test_body_text_running_into_the_page_number_still_fails(self):
+        body = [line(top, height=9.5) for top in range(30, 782, 12)]  # last top 774 -> 783.5
+        page = Page(LETTER_HEIGHT, body + [line(784, height=7.0, text="2")])
+        self.assertTrue(page.footer_crowded)
+
+    def test_isolated_running_footer_is_not_body(self):
+        page = Page(A4_HEIGHT, [line(50), line(64), line(800, text="Jane Doe - CV")])
+        self.assertIs(page.footer, page.lines[-1])
+        self.assertFalse(page.footer_crowded)
+        self.assertEqual(len(page.body), 2)
+
+    def test_page_number_forms(self):
+        for text in ("2", "2/3", "2 / 3", "2 of 3", "Page 2", "page 2 of 3"):
+            with self.subTest(text=text):
+                self.assertRegex(text, verify_layout.PAGE_NUMBER_RE)
+        for text in ("Skills: SQL", "2024", "x"):
+            with self.subTest(text=text):
+                self.assertNotRegex(text, verify_layout.PAGE_NUMBER_RE)
 
 
 class TestHeadingAndIndentDetection(unittest.TestCase):
