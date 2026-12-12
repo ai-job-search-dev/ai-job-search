@@ -204,6 +204,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 - **`/rank`** bridges `/scrape` and `/apply`: it batch-scores all newly scraped postings against the fit framework (parallel agents fetch each posting and score the five evaluation dimensions) and returns a ranked shortlist with honest per-job strengths and gaps. Deal-breakers veto, deadlines get urgency flags, dead postings get marked expired. Pick a number and it hands off to the full `/apply` workflow.
 - **`/expand`** enriches your profile by scanning public sources you've already linked in it (GitHub repos, portfolio site, Kaggle, Google Scholar) and looking up syllabi for named courses and certifications. Discovered competencies are added to your profile with a source tag. Useful right after `/setup` to surface skills that documents alone don't make explicit.
 - **`/upskill`** analyzes the gap between your profile, your tracked job postings, and your ranked-but-untracked postings (`/rank`'s recorded gaps in `job_scraper/seen_jobs.json`) — or a single posting via `/upskill <URL>`. Produces a prioritized heatmap of skill gaps and a learning plan with web-searched study resources and time estimates. Useful for career planning between applications.
+- **`/courses`** searches **free or publicly subsidised courses** (*formación para el empleo*), SEPE national entry points first (iniciativas, Catálogo de Especialidades Formativas, FUNDAE for employed workers), then the autonomous-community employment services in your scope. `/setup` asks during onboarding whether you also want courses searched besides jobs — especially the SEPE's — and records the answer in `CLAUDE.md`; `/scrape` then offers `/courses` as an optional follow-up, and `/courses` itself asks once if the preference was never recorded. Priced listings are excluded by default (`--paid-ok` overrides), unstated dates/costs are shown as unknown (never invented), and enrolment stays manual.
 - **`/html-report`** runs `tools/html_report.py` to generate a self-contained HTML dashboard from `job_search_tracker.csv` and the application archives: a KPI strip, funnel, status, applications-over-time, stage, sector and channel charts (inline SVG and CSS), a follow-up table and a sortable, filterable applications table, with system fonts and light and dark themes. Opens directly in a browser, fully offline. Re-run it any time after `/apply` or `/outcome` adds new entries.
 - **`/add-template`** registers your own CV or cover letter template (LaTeX, Typst, or another toolchain) in place of the stock ones. It captures the template's instructions (source extension, compile command, fonts, style rules, page limit), runs a mandatory test compile, and wires the template into `/apply`. See [Custom templates](#custom-templates) below.
 - **`/add-portal`** generates a job-portal search skill for a job board in your market. It investigates the portal (search URL pattern, result structure, access rules), scaffolds the CLI skill from the same structure as the community portals, and test-runs a live query before registering. See [Job search tools](#job-search-tools) below.
@@ -378,6 +379,7 @@ ai-job-search/
 │   │   ├── add-template.md            # /add-template register custom templates (LaTeX, Typst, ...)
 │   │   ├── add-portal.md              # /add-portal generate a job-portal search skill for your market
 │   │   ├── rank.md                    # /rank triage scraped jobs into a ranked shortlist
+│   │   ├── courses.md                 # /courses search free courses (SEPE + CCAA)
 │   │   ├── outcome.md                 # /outcome record application results, archive materials
 │   │   ├── gmail-sync.md              # /gmail-sync auto-detect application status from Gmail
 │   │   ├── interview.md               # /interview stage-specific prep pack + mock interview
@@ -395,6 +397,7 @@ ai-job-search/
 │   │   │   ├── 06-cover-letter-templates.md # LaTeX cover letter templates
 │   │   │   └── 07-interview-prep.md   # STAR examples + interview framework
 │   │   ├── job-scraper/               # Job search orchestration
+│   │   ├── course-scraper/            # Free-course search orchestration (SEPE + CCAA)
 │   │   └── upskill/                   # /upskill skill gap analysis and learning plan
 │   └── settings.json                  # Claude Code permissions (shared, scoped)
 ├── .agents/skills/                    # Job portal CLIs you copy in from community-portals (none shipped)

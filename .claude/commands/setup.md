@@ -249,6 +249,7 @@ Documents cover skills, experience, education, references, and behavioral signal
 - Work authorization: one yes/no question first, with follow-ups only on a "no" (see Path C Section 1) - this feeds the Eligibility Gate in `04-job-evaluation.md`; CVs rarely state it, so always ask
 - Salary expectations / baseline (optional)
 - Commute or location constraints (if not visible from CV)
+- Free courses: ask whether, besides searching jobs, they also want **free/subsidised courses** searched — especially the national **SEPE** ones (FUNDAE for employed workers) and/or their autonomous community's — and, if yes, which topics and modality (online/teleformación, presencial, any). This is the same question as Path C Section 9's free-courses bullet; record the answer exactly as there (Step 3 item 1 writes it to `CLAUDE.md`). A CV rarely states it, so always ask; a "no" is a complete answer and `/courses` then stays opt-in.
 - Job search configuration (use the questions from Path C Section 9 below)
 
 Then proceed to Step 3 to populate the non-skill files (`CLAUDE.md`, `cv/main_example.tex`, `.claude/skills/job-scraper/search-queries.md`). Step 3 will detect that the seven skill files are already populated and skip those substeps.
@@ -348,6 +349,7 @@ Ask about:
   > Copy https://github.com/ai-job-search-dev/community-portals/tree/main/portals/dk/jobindex-search into `.agents/skills/` and show me its code and what it does. Once I confirm, run `python3 tools/install_portal_clis.py` (Windows: `python tools\install_portal_clis.py`).
 
   Print the prompt; do not copy the portal yourself - the user reads a portal's code before it runs against their career data. Once copied, the portal skill's own `allowed-tools` pre-approves its CLI only while that skill runs; `/scrape`, `/apply` and `/rank` run it outside the skill, so they prompt unless the user adds its grant (see `/add-portal`'s pre-approval step). If a board the user needs has no portal yet, guide them to `/add-portal` and to contribute the result to community-portals. WebSearch/`site:` queries remain the fallback for boards without a portal skill.
+- **Free courses (optional, alongside the job search):** Ask — in the user's language — whether, besides searching jobs, they also want **free or publicly subsidised courses** searched, *especially the SEPE's national ones* (Servicio Público de Empleo Estatal; FUNDAE manages the SEPE offer for employed workers, the CCAA employment services the scheduled editions for unemployed people). A Spanish wording that works verbatim: *"Además de buscar empleo, ¿quieres que busque también cursos gratuitos/subvencionados — en especial del SEPE a nivel nacional y/o de tu comunidad autónoma?"* On a **yes**, ask the follow-ups: which topics (default: their declared skills and any `/upskill` gaps), which territory (SEPE nacional only / SEPE + their CCAA / all CCAA), modality (`online`/teleformación, `presencial` near them, or any), and confirm **free/subsidised only** (priced courses stay out unless they ask otherwise). On a **no**, record that and move on — `/scrape` then does not offer courses, and `/courses` remains an opt-in command they can run any time. Why ask: `/courses` searches a different catalogue (formación para el empleo) than the job boards, and the answer is what Step 0 of `.claude/skills/course-scraper/SKILL.md` reads before every run, so the question is asked here once instead of on every search.
 - **CV language:** "Should your CVs be written in English (the default, accepted in most markets), or in your market's language?" Record the answer as a `CV language: <language>` line in CLAUDE.md's Identity section. Cover letters always match each posting's language automatically; this setting governs the CV only. If the user is unsure, keep English and note they can re-run `/setup --section search` to change it.
 
 **Important:** Also suggest role types the user may not have considered, based on their skill profile. For example:
@@ -372,6 +374,15 @@ Before writing, check that the work authorization answer has an entry for every 
 ### Work authorization
 - **Work authorization:** <the answer>
 ```
+
+Then write the **free-courses** answer (Path A Step A7 follow-up, or Path C Section 9) into the `### Free courses` subsection of `CLAUDE.md`, just before `### Work authorization` — creating the subsection if missing, and replacing its value wholesale if an earlier run wrote one, so a changed mind never leaves two answers. Skip the subsection only when neither path asked (a `--section` update of an unrelated section); whenever the question was asked, the answer lands here even on a "no":
+
+```markdown
+### Free courses
+- **Free courses:** <yes|no> — <scope: SEPE nacional / SEPE + own CCAA / all CCAA>; topics: <topics>; modality: <online|presencial|any>; free/subsidised only
+```
+
+On a "no" the line is simply `- **Free courses:** no`. `/courses` Step 0 and `/scrape`'s closing offer both read this subsection; a profile with no such subsection is "not asked yet", which is what makes those workflows ask once instead of silently assuming either way. Never carry the answer only in prose elsewhere in the file.
 
 ### 2. Populate `01-candidate-profile.md` *(Path B and C; skip if Path A populated it)*
 Write the full candidate profile with structured sections: Identity (including Languages, with levels, and Work authorization), Education, Professional Experience, Independent Projects, Technical Skills, Publications, Awards, References.
@@ -415,6 +426,9 @@ Replace all placeholder tokens in the search queries file with the user's actual
   - Priority 3: Adjacent roles they could pivot into
   - Priority 4: Broader roles (wider net)
 
+### 10. Update `.claude/skills/course-scraper/course-queries.md`
+Only when the free-courses answer (item 1) is yes. Replace the topic placeholders with the answered topics (their declared skills and `/upskill` gaps by default) and set the territory scope line to the answered scope (SEPE nacional always; their CCAA, or every CCAA on `--ccaa todas`). The SEPE/CCAA entry-point table is framework data — do not rewrite domains from memory, and leave a territory's exact domain marked for verification at fetch time when unsure, exactly as shipped.
+
 ---
 
 ## Step 4: Confirm & Next Steps
@@ -432,6 +446,7 @@ Present a summary:
 > - `.claude/skills/job-application-assistant/07-interview-prep.md` - STAR examples from your experience
 > - `cv/main_example.tex` - Your LaTeX CV template
 > - `.claude/skills/job-scraper/search-queries.md` - Job search queries for `/scrape`
+> - `.claude/skills/course-scraper/course-queries.md` - Course search queries for `/courses` (only when you asked for free courses)
 >
 > **Privacy note:** the files above now contain your personal data and are *tracked by git*.
 > A GitHub fork of the template is always public (forks of public repos cannot be made
@@ -440,6 +455,7 @@ Present a summary:
 >
 > **Try it out:**
 > - Run `/scrape` to search for matching jobs right now
+> - Run `/courses` to search free/subsidised courses (SEPE nacional + your CCAA scope) — only if you said yes to free courses
 > - Run `/apply` with a job posting URL to see the full application workflow
 > - Run `/setup --section search` later to update your search queries as your priorities evolve
 

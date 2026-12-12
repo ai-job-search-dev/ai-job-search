@@ -91,6 +91,10 @@ ALLOWED_PERMISSIONS = {
     "Bash(python3 tools/job_key.py:*)",
     "Bash(python tools/scrape_state.py:*)",
     "Bash(python3 tools/scrape_state.py:*)",
+    "Bash(python tools/course_key.py:*)",
+    "Bash(python3 tools/course_key.py:*)",
+    "Bash(python tools/course_state.py:*)",
+    "Bash(python3 tools/course_state.py:*)",
     "Bash(python tools/verify_pdf.py:*)",
     "Bash(python3 tools/verify_pdf.py:*)",
     "Bash(python tools/verify_layout.py:*)",
@@ -331,6 +335,13 @@ ALLOWED_SKILL_TOOLS = {
     "Bash(python3 tools/posting_guard.py:*)",
     "Bash(python tools/scrape_state.py:*)",
     "Bash(python3 tools/scrape_state.py:*)",
+    "Bash(python tools/course_key.py:*)",
+    "Bash(python3 tools/course_key.py:*)",
+    "Bash(python tools/course_state.py:*)",
+    "Bash(python3 tools/course_state.py:*)",
+    # The shipped course portal CLI, named exactly (no blanket bun grant);
+    # /courses grants only this path, the same scoping /add-portal prescribes.
+    "Bash(bun run .agents/skills/sepe-cursos-search/cli/src/cli.ts *)",
 }
 
 # The tools a shipped .claude/agents/*.md may list. These agents read untrusted
