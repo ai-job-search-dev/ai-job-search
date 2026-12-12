@@ -246,6 +246,7 @@ All three paths produce the same result: fully populated profile files.
 | `07-interview-prep.md` | STAR examples from your experience |
 | `cv/main_example.tex` | Your LaTeX CV with actual details |
 | `search-queries.md` | Job search queries for `/scrape` |
+| `course-queries.md` | Free-course queries for `/courses` (SEPE nacional + CCAA), only when you asked for free courses |
 
 ### Re-running setup
 
@@ -257,7 +258,7 @@ You can update specific sections later:
 /setup --section search
 ```
 
-The `--section search` option is especially useful as your priorities evolve. It re-runs the search configuration interview and suggests role types you may not have considered based on your full profile.
+The `--section search` option is especially useful as your priorities evolve. It re-runs the search configuration interview and suggests role types you may not have considered based on your full profile. That interview also asks whether, besides jobs, you want **free/subsidised courses** searched — especially the SEPE's national ones (FUNDAE for employed workers, the CCAA employment services for scheduled editions) — and, if so, which topics, territory and modality. The answer is recorded in `CLAUDE.md`'s `### Free courses` subsection: `/scrape` then offers `/courses` as an optional follow-up, and a "no" simply keeps course search opt-in.
 
 ## 5. Optional: Set up salary benchmarking
 

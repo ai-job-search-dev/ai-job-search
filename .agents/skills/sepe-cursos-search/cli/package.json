@@ -1,0 +1,17 @@
+{
+  "name": "sepe-cursos-cli",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --timeout 30000",
+    "start": "bun run src/cli.ts"
+  },
+  "dependencies": {
+    "typescript": "^5.5.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.1.0"
+  }
+}

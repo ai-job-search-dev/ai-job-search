@@ -65,7 +65,7 @@ If this fails (bun not installed), skip to **1c (WebSearch fallback)** for all p
 
 #### 1b. Run CLI tools (primary — run these in parallel where possible)
 
-Discover all installed portal CLI skills by reading every `SKILL.md` found under `.agents/skills/*/SKILL.md`. Each file documents that portal's exact CLI flags and usage examples. **Use each portal's own documented interface — do not guess flags.** This approach automatically includes any new portals added via `/add-portal` without requiring changes to this file.
+Discover all installed portal CLI skills by reading every `SKILL.md` found under `.agents/skills/*/SKILL.md`. Each file documents that portal's exact CLI flags and usage examples. **Use each portal's own documented interface — do not guess flags.** This approach automatically includes any new portals added via `/add-portal` without requiring changes to this file. **Course portals are not job portals:** a skill whose description is about courses/training for `/courses` (the shipped `sepe-cursos-search`) is **skipped here** — its results are training entry points, never job postings, and `/scrape` must not present them as vacancies.
 
 **No portal installed.** If no `.agents/skills/*/SKILL.md` exists (or the directory itself is missing), that is not an error: skip the rest of 1b, run every query through **1c** for the whole run, and print the `no portals installed:` line in Step 5.
 
@@ -309,6 +309,16 @@ After presenting, ask:
 If the user picks a number, invoke the **job-application-assistant** skill workflow (fit evaluation first, then CV + cover letter if approved).
 
 If the run found many new jobs (roughly 8+), also suggest `/rank` - it batch-scores all new postings against the full fit framework and returns a ranked shortlist, which beats eyeballing a long table. (`/rank` sets the `ranked`, `expired` and `unreachable` status values in `job_scraper/seen_jobs.json`; treat all three as already-seen for dedup purposes.)
+
+### Free courses (optional follow-up)
+
+After presenting the jobs, check the profile's free-courses subsection in `CLAUDE.md` (`### Free courses`):
+
+- **Recorded as yes** → add one line after the evaluation offer: *"Además, tienes activada la búsqueda de cursos gratuitos (SEPE nacional + tu ámbito). ¿Quieres que lance `/courses` ahora, o lo dejo para otro momento?"* Run the course workflow only on a yes; never run it unasked on the back of a job scrape.
+- **Recorded as no** → stay silent. Courses are opt-in; `/courses` remains available whenever the user asks for it by name.
+- **Absent** (profile filled in before `/setup` asked) → ask once, briefly, whether they also want free/subsidised courses searched besides jobs — especially the SEPE's national ones — and do not re-ask in later runs once they have answered either way (the course skill's Step 0 records the answer in `CLAUDE.md` with their confirmation).
+
+This offer is a pointer, not a second search: the course catalogue, sources and dedup all live in `.claude/skills/course-scraper/SKILL.md`.
 
 ### Step 6: Update Tracker (Optional)
 

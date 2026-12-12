@@ -46,6 +46,7 @@ Read the current state of these files and report whether each has content or is 
 - `.claude/skills/job-application-assistant/06-cover-letter-templates.md` *(contact line and signature inside the LaTeX template only — framework structure is preserved)*
 - `.claude/skills/job-application-assistant/07-interview-prep.md` *(STAR examples and STAR candidates sections only — framework structure is preserved)*
 - `.claude/skills/job-scraper/search-queries.md` *(role titles, domain keywords, and location terms only — query structure is preserved)*
+- `.claude/skills/course-scraper/course-queries.md` *(course topics and territory scope only — the SEPE/CCAA entry-point table is preserved)*
 
 This list must stay in step with what `/setup` writes in Step 3 and infers in Path A's Step A5: every skill file that receives candidate data from either path is cleared here. Known gap: the opening patterns Path A adds to `06-cover-letter-templates.md` are not labelled, so they cannot yet be told apart from the shipped templates and are kept.
 
@@ -82,6 +83,10 @@ Present as:
 - job-scraper/search-queries.md — [has personalized queries / already blank]
   Your job boards, role titles, domain keywords, city, and commute tiers will be
   restored to placeholders. The query structure and filter sections are preserved.
+
+- course-scraper/course-queries.md — [has personalized topics / already blank]
+  Your free-course topics and territory scope will be restored to placeholders.
+  The SEPE/CCAA entry-point table and filter sections are preserved.
 
 The following files are NOT touched (they contain framework rules, not candidate data):
   - 08-application-forms.md
@@ -268,6 +273,8 @@ Leave all other content in `07-interview-prep.md` intact (STAR format explanatio
 - Remove any extra priority categories or translated query duplicates `/setup` added beyond the four shipped tiers.
 
 Leave the rest of the file intact: the portal-CLI and WebSearch-fallback explanation, the Language scope note, the "organize by function, not job title" guidance, and the Language, Date, and Adapting Queries sections.
+
+**For `.claude/skills/course-scraper/course-queries.md`**, restore the values `/setup` Step 3.10 personalized back to their placeholder tokens: the course topics back to `[YOUR_COURSE_TOPIC_1]` and `[YOUR_COURSE_TOPIC_2]`, the domain terms back to `[YOUR_DOMAIN]` and `[YOUR_DOMAIN_KEYWORD]`, and remove any territory scope `/setup` narrowed beyond the shipped SEPE + CCAA table. Leave the rest intact: how the SEPE/CCAA/FUNDAE sources fit together, the entry-point table, and the cost/modality/date/territory filters.
 
 ### Documents reset
 
