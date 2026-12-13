@@ -197,6 +197,13 @@ jobs:
             grep -A3 '^!' main_example.log
             exit 1
           fi
+          # \cventry once sized itself with \maincolumnwidth inside an itemize
+          # item and overflowed the right margin by 1em on every entry.
+          if grep -qF 'Overfull \hbox' main_example.log; then
+            echo '::error::cv/main_example.tex overflows the text width (Overfull \hbox)'
+            grep -F -A2 'Overfull \hbox' main_example.log
+            exit 1
+          fi
       - name: Compile cover letter example (xelatex)
         run: |
           cd cover_letters

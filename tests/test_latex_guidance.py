@@ -291,3 +291,38 @@ class TestGeometryScaleAlignment(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCventryWidth(unittest.TestCase):
+    r"""\cventry must size itself with \linewidth, not \maincolumnwidth.
+
+    The stock template calls \cventry inside an itemize \item. moderncv's
+    \maincolumnwidth ignores that 1em indent, so every entry overflowed the
+    right margin by exactly 1em (an Overfull \hbox per entry). The CI
+    latex-smoke job also fails on any Overfull \hbox in the compiled log.
+    """
+
+    def assert_linewidth_override(self, text, name):
+        self.assertIn(r"\renewcommand*{\cventry}", text, rf"{name} must override \cventry")
+        self.assertIn(r"\begin{tabular*}{\linewidth}", text, name)
+        self.assertIn(r"\begin{minipage}{\linewidth}", text, name)
+        self.assertNotIn(r"{\maincolumnwidth}", text, name)
+        # The row breaks must be \\ (a lone \ before } or % escapes it, the braces stop
+        # balancing and lualatex dies with "File ended while scanning use of \@xargdef").
+        for row_end in (r"{\bfseries #5}\\}%", r"{\itshape #2}\\%", r"\else{\\%"):
+            self.assertIn(row_end, text, name)
+        lines = text.splitlines()
+        style_at = next(i for i, l in enumerate(lines) if r"\moderncvstyle" in l)
+        override_at = next(i for i, l in enumerate(lines) if r"\renewcommand*{\cventry}" in l)
+        self.assertGreater(
+            override_at, style_at,
+            rf"{name}: the \cventry override must follow \moderncvstyle, which loads the body style",
+        )
+
+    def test_example_cv_overrides_cventry_width(self):
+        self.assert_linewidth_override(EXAMPLE_CV.read_text(encoding="utf-8"), EXAMPLE_CV.name)
+
+    def test_cv_guide_preamble_overrides_cventry_width(self):
+        block = fenced_latex_block_with(CV_TEMPLATES.read_text(encoding="utf-8"), r"\documentclass")
+        self.assertIsNotNone(block)
+        self.assert_linewidth_override(block, CV_TEMPLATES.name)
