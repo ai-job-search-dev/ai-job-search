@@ -6,13 +6,32 @@ Step-by-step instructions for getting the AI Job Search framework running.
 
 ### Claude Code
 
-Install Claude Code (Anthropic's CLI for Claude):
+Install Claude Code (Anthropic's CLI for Claude). The [setup docs](https://code.claude.com/docs/en/setup) lead with the native installer. On macOS and Linux:
 
 ```bash
-npm install -g @anthropic-ai/claude-code
+curl -fsSL https://claude.ai/install.sh | bash
 ```
 
-You'll need an Anthropic API key or a Claude Pro/Team subscription. See the [Claude Code docs](https://docs.anthropic.com/en/docs/claude-code) for details.
+Homebrew: `brew install --cask claude-code` (the `claude-code` cask tracks the stable channel). Windows commands are on that same page.
+
+npm still works if you already manage Node with it. npm 11 does not run the package's postinstall unless you allow it, and that postinstall is what links the `claude` binary:
+
+```bash
+npm install -g @anthropic-ai/claude-code --allow-scripts=@anthropic-ai/claude-code
+```
+
+The hint npm prints leaves the package name off (`npm install -g --allow-scripts=@anthropic-ai/claude-code`). That command has nothing to install, so in a directory with no `package.json` it fails with `ENOENT`. Keep the package name, as above.
+
+Then see which binary actually runs. An older native install leaves `~/.local/bin/claude`, and if that directory comes first on `PATH` it shadows the copy you just installed:
+
+```bash
+which -a claude
+claude --version
+```
+
+Keep one of them. Remove the other (`rm ~/.local/bin/claude` for the native launcher) and run `hash -r`.
+
+You'll need a Claude Pro, Max or Team subscription, or Anthropic API credits. There is no free tier.
 
 ### Python
 
