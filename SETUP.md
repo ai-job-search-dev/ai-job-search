@@ -24,6 +24,16 @@ python3 --version
 
 On Windows, `py --version` is often the most reliable check. If your system exposes Python as `python` instead of `python3`, use `python` in the commands below.
 
+Homebrew Python, and other installs that follow PEP 668, refuse `pip install` outside a virtual environment. The packages the tools import do not need to be installed globally. `.venv/` is gitignored:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install pypdf openpyxl pyyaml
+```
+
+Start Claude Code from that activated shell, so the `python3 tools/...` commands the workflow runs are this environment.
+
 ### Bun (for job search tools)
 
 The job portal CLIs you copy in from [community-portals](https://github.com/ai-job-search-dev/community-portals) are written in TypeScript and run with Bun. Without any, `/scrape` uses WebSearch and Bun is not needed.
@@ -161,7 +171,7 @@ Push-Location $SmokeDir; xelatex -interaction=nonstopmode -halt-on-error cover_s
 
 `/apply` runs an ATS parseability check on the compiled CV: it extracts the PDF's text layer and verifies contact details, reading order, and keyword coverage the way an applicant-tracking system sees them.
 
-The default extractor is **pypdf** (BSD, `pip install pypdf`). Poppler `pdftotext` remains an optional fallback:
+The default extractor is **pypdf** (BSD). Install it in the virtualenv from the Python section above (`python -m pip install pypdf`). Poppler `pdftotext` remains an optional fallback:
 
 - **macOS:** `brew install poppler`
 - **Debian/Ubuntu:** `sudo apt install poppler-utils`
@@ -264,9 +274,9 @@ The `--section search` option is especially useful as your priorities evolve. It
 If you have salary data (from a union, salary survey, Glassdoor, or personal research):
 
 1. **Option A:** Create `salary_data.json` manually in the repo root (see `tools/README_SALARY_TOOL.md` for the format)
-2. **Option B:** Convert from Excel:
+2. **Option B:** Convert from Excel, from the virtualenv in the Python section:
    ```bash
-   pip install openpyxl
+   python -m pip install openpyxl
    python3 tools/convert_salary_excel.py path/to/salary-data.xlsx --source "My Salary Data 2025"
    ```
 

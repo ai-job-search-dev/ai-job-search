@@ -84,7 +84,7 @@ The framework encodes career guidance best practices, including structured evalu
 | **Python 3.10+** | For the tools in `tools/`. |
 | **[Bun](https://bun.sh)** | Runs the job portal CLI tools you copy in from community-portals. |
 | **LaTeX** | A minimal install with `lualatex` and `xelatex`: [TinyTeX](https://yihui.org/tinytex/) on macOS/Linux or [Basic MiKTeX](https://miktex.org/) on Windows, plus the packages in [SETUP.md](SETUP.md#latex-for-compiling-cvs-and-cover-letters). A full TeX Live, MacTeX or MiKTeX also works. |
-| **pypdf** *(optional)* | `pip install pypdf` for `/apply`'s ATS parseability check. |
+| **pypdf** *(optional)* | `python3 -m venv .venv && . .venv/bin/activate && python -m pip install pypdf` for `/apply`'s ATS parseability check. A global `pip install` is refused on Homebrew Python (PEP 668). |
 
 <details>
 <summary>Fine print: other agents, LaTeX engines, PDF text extraction</summary>

@@ -68,7 +68,7 @@ Create the file by hand with data from any source: union statistics, Glassdoor, 
 If you have salary data in an Excel file:
 
 ```bash
-pip install openpyxl
+python -m pip install openpyxl
 python3 tools/convert_salary_excel.py path/to/salary-data.xlsx \
   --source "My Salary Data 2025" \
   --baseline 100 \
