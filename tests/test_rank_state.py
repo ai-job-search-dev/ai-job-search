@@ -194,6 +194,29 @@ class Candidates(RankStateCase):
                 )
                 self.assertEqual(out["excluded_by_tracker"], int(excluded))
 
+    def test_tracker_header_is_read_case_insensitively(self):
+        self.write_state({"a": entry(company="Acme", title="SOC Analyst"), "b": entry(company="Other")})
+        tracker = self.tmp / "tracker.csv"
+        tracker.write_text("Date, Company ,ROLE\n2026-08-01,Acme,SOC Analyst\n", encoding="utf-8")
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        self.assertEqual([row["key"] for row in out["selected"]], ["b"])
+        self.assertEqual(out["excluded_by_tracker"], 1)
+
+    def test_semicolon_tracker_is_reported_not_silently_ignored(self):
+        # Excel in a Danish or German locale saves "CSV UTF-8" with semicolons.
+        # The whole header is then one column, so the exclusion used to come up
+        # empty and every applied-to job was offered for ranking again.
+        self.write_state({"a": entry(company="Acme", title="SOC Analyst")})
+        tracker = self.tmp / "tracker.csv"
+        tracker.write_text("date;company;role\n2026-08-01;Acme;SOC Analyst\n", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(TOOL), "candidates", "--state", str(self.state), "--tracker", str(tracker)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("has no company and role columns - re-save it as comma-separated CSV UTF-8", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
     def test_tracker_saved_in_a_legacy_code_page_is_reported_not_a_traceback(self):
         # A spreadsheet's plain "CSV" save on Windows writes cp1252, not UTF-8.
         self.write_state({"a": entry()})
