@@ -34,6 +34,7 @@ Reviews here are empirical. Bug reports are reproduced on master before the fix 
 - State the failing case and how to reproduce it.
 - **Reproduce on the real path, not a constructed input.** A test that fails on master and passes on the fix is necessary but not sufficient: the failing input has to be one the workflow actually produces, not one the test hand-builds. Show the failure through the path the code really runs - the documented CLI invocation, real portal output, an actual data file - not a synthetic value fed straight to the function. A fix whose only demonstration is an input the real code path never receives gets declined even though its test is green.
 - Put Python tool tests in `tests/`. Portal CLI tests belong with the portal in community-portals.
+- Install what CI installs first. The lint job runs `pip install pyyaml`, and the test jobs run `python -m pip install openpyxl==3.1.5` (without it the salary tests skip). On a PEP 668 Python, such as Homebrew, put them in a virtualenv: `python3 -m venv .venv && . .venv/bin/activate && python -m pip install pyyaml openpyxl==3.1.5`.
 - Run what CI runs: `python3 tools/lint_skills.py`, `python3 tools/check_framework_version.py`, `python3 tools/security_guards.py`, `python3 -m unittest discover -s tests`.
 
 **Credit norm:** a change that incorporates your actual code gets a `Co-authored-by` trailer; a change written independently from your observation or report gets a named mention in the commit message and PR. Both happen unprompted.
