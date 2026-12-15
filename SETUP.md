@@ -358,6 +358,9 @@ One negation per line; blank lines and `#` comments are ignored. The file can on
 
 ## Troubleshooting
 
+### git or LaTeX hangs with "Operation timed out"
+A clone inside an iCloud, OneDrive or Dropbox folder can have its file contents moved off disk. Reading them back then hangs (`fatal: mmap failed: Operation timed out`, or a compile that never finishes). Clone into a folder that is not synced, such as `~/code`, or mark the folder Keep Downloaded and wait for that to finish before you run git or LaTeX.
+
 ### "salary_data.json not found"
 This is expected if you haven't set up salary benchmarking. The `/apply` workflow skips this step automatically.
 
