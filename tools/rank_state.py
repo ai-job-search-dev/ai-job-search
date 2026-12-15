@@ -159,7 +159,19 @@ def tracker_rows(path: Path) -> list[dict]:
 
     try:
         with path.open(encoding="utf-8-sig", newline="") as fh:
-            return list(csv.DictReader(fh))
+            reader = csv.DictReader(fh)
+            # Excel's "CSV UTF-8" save capitalises headers ("Company") and, in a
+            # Danish or German locale, separates fields with semicolons. The
+            # semicolon case is one column, so a case-sensitive comma read would
+            # find no company and silently stop excluding jobs already applied to.
+            header = [(name or "").strip().lower() for name in (reader.fieldnames or [])]
+            if header and not {"company", "role"} <= set(header):
+                sys.exit(
+                    f"{path} has no company and role columns"
+                    " - re-save it as comma-separated CSV UTF-8"
+                )
+            reader.fieldnames = header
+            return list(reader)
     except UnicodeDecodeError:
         # A spreadsheet's plain "CSV" save writes the ANSI code page (cp1252 on
         # most Western installs), so any accented company name stops decoding.

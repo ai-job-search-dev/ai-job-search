@@ -48,6 +48,28 @@ class ScrapeStateTests(unittest.TestCase):
         self.assertEqual((out["already_seen"], out["already_applied"], out["repeated_in_batch"]), (1, 1, 1))
         self.assertNotIn("Old 999", json.dumps(out))
 
+    def test_capitalised_tracker_header_still_excludes_the_applied_role(self):
+        self.tracker.write_text("Date,Company,Role\n2026-10-21,Tracked,Analyst\n", encoding="utf-8")
+        applied = {"title": "Analyst", "company": "Tracked", "url": "https://jobs.test/tracked"}
+        fresh = {"title": "Builder", "company": "Fresh", "url": "https://jobs.test/fresh"}
+        out = self.run_tool("candidates", [applied, fresh])
+        self.assertEqual(out["selected"], [fresh])
+        self.assertEqual(out["already_applied"], 1)
+
+    def test_semicolon_tracker_stops_the_run_instead_of_dropping_the_exclusion(self):
+        # Excel in a Danish or German locale saves "CSV UTF-8" with semicolons.
+        # Read as commas, the header is one column, so the applied-to check used
+        # to match nothing and the run continued as if there were no tracker.
+        self.tracker.write_text("date;company;role\n2026-10-21;Tracked;Analyst\n", encoding="utf-8")
+        with self.assertRaises(SystemExit) as caught:
+            self.run_tool("candidates", [
+                {"title": "Analyst", "company": "Tracked", "url": "https://jobs.test/tracked"},
+            ])
+        self.assertIn(
+            "has no company and role columns - re-save it as comma-separated CSV UTF-8",
+            str(caught.exception),
+        )
+
     def test_one_malformed_portal_hit_does_not_stop_other_candidates(self):
         valid = {"title": "Builder", "company": "Fresh", "url": "https://jobs.test/fresh"}
         out = self.run_tool("candidates", [valid, {"company": "Nobody", "url": "https://jobs.test/bad"}, None])
