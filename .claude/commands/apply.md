@@ -76,7 +76,7 @@ Present the evaluation to the user with:
 3. **Experience match** - how work history maps to the role
 4. **Behavioral/culture match** - how behavioral profile fits the role/company culture
 5. **Salary benchmark** - salary index for the company (if available)
-6. **Overall fit score** and recommendation (strong fit / moderate fit / weak fit)
+6. **Overall fit score** and recommendation (Strong Fit / Good Fit / Moderate Fit / Weak Fit / Poor Fit, the five bands in `04-job-evaluation.md`)
 
 After presenting the evaluation, ask the user:
 > "Should I proceed with drafting the CV and cover letter for this role?"
