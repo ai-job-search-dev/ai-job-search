@@ -73,6 +73,22 @@ class FrameworkVersionGateTests(CheckerRepoFixture):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Framework Version Check: OK", result.stdout)
+        # Locally the base is HEAD, and `git diff HEAD` reads the working tree.
+        self.assertIn("Comparing the working tree against HEAD", result.stdout)
+        self.assertNotIn("base commit: HEAD", result.stdout)
+
+    def test_pull_request_run_names_the_base_ref(self):
+        self.git("branch", "release")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+        env["GITHUB_BASE_REF"] = "release"
+        result = subprocess.run(
+            [sys.executable, str(self.root / "tools" / "check_framework_version.py")],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Comparing HEAD against base commit: release", result.stdout)
 
     def test_unbumped_edit_fails(self):
         self.framework_file.write_text(

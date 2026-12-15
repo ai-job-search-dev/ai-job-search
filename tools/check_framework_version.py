@@ -80,7 +80,8 @@ def parse_frontmatter_text(text: str) -> dict:
     return data
 
 def has_non_trivial_changes(file_path: Path, base_commit: str) -> bool:
-    # Get diff of the file from base_commit to HEAD
+    # Diff the working tree against base_commit. Locally that is HEAD, so this
+    # is uncommitted edits. On CI the checkout is the PR head, so it is the PR.
     rel_path = file_path.relative_to(ROOT).as_posix()
     rc, stdout, stderr = run_git(["diff", "-U0", base_commit, "--", rel_path])
     if rc != 0:
@@ -135,7 +136,11 @@ def main() -> int:
     # 2. Check for missing version bumps in modified files
     base_commit = get_base_commit()
     if base_commit:
-        print(f"Comparing HEAD against base commit: {base_commit}")
+        # `git diff HEAD` compares the working tree, not HEAD against itself.
+        if base_commit == "HEAD":
+            print("Comparing the working tree against HEAD")
+        else:
+            print(f"Comparing HEAD against base commit: {base_commit}")
         for path in FRAMEWORK_FILES:
             rel_path = path.relative_to(ROOT).as_posix()
             if "framework_version" not in parse_frontmatter(path):
