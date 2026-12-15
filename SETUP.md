@@ -171,6 +171,18 @@ If a command still uses `pdftotext -layout`, it must pass `-enc UTF-8` as well. 
 
 ## 2. Fork and clone
 
+**For your own job search**, start from a private copy. A fork of this public repo cannot be made private, and `/setup` writes your profile into tracked files:
+
+```bash
+gh repo clone ai-job-search-dev/ai-job-search
+cd ai-job-search
+git remote rename origin upstream
+gh repo create ai-job-search --private --source=. --remote=origin --push
+gh repo set-default <your-github-username>/ai-job-search
+```
+
+**To contribute changes back**, fork instead:
+
 ```bash
 gh repo fork ai-job-search-dev/ai-job-search --clone
 cd ai-job-search
