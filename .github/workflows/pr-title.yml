@@ -16,7 +16,7 @@ jobs:
     name: Conventional Commit title
     runs-on: ubuntu-latest
     steps:
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Check the title with commitizen
         env:
