@@ -171,6 +171,18 @@ If a command still uses `pdftotext -layout`, it must pass `-enc UTF-8` as well. 
 
 ## 2. Fork and clone
 
+**For your own job search**, start from a private copy. A fork of this public repo cannot be made private, and `/setup` writes your profile into tracked files:
+
+```bash
+gh repo clone ai-job-search-dev/ai-job-search
+cd ai-job-search
+git remote rename origin upstream
+gh repo create ai-job-search --private --source=. --remote=origin --push
+gh repo set-default <your-github-username>/ai-job-search
+```
+
+**To contribute changes back**, fork instead:
+
 ```bash
 gh repo fork ai-job-search-dev/ai-job-search --clone
 cd ai-job-search
@@ -190,10 +202,9 @@ Or manually: fork on GitHub, then clone your fork.
 > **Before you go further: forks are public.** GitHub cannot make a fork of a public
 > repository private, and `/setup` (section 4) writes your personal data into **tracked**
 > files — pushing those commits to a fork publishes them. If this copy is for your own
-> job search rather than for contributing, prefer a **private repository** with this repo
-> as `upstream`: see section 8, step 1 for the exact commands and why committing your
-> personalization there is still the right move. Everything else in this guide works
-> identically either way.
+> job search rather than for contributing, use the private copy above; section 8, step 1
+> explains why committing your personalization there is still the right move. Everything
+> else in this guide works identically either way.
 
 ## 3. Add job portals and install their CLI dependencies
 AI Job Search ships no job-board CLIs. Portal skills live in [community-portals](https://github.com/ai-job-search-dev/community-portals), one folder per board under `portals/<country>/` (LinkedIn and multi-market boards under `portals/global/`). For each board you want, ask your agent, swapping in its folder:
