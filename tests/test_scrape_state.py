@@ -76,6 +76,23 @@ class ScrapeStateTests(unittest.TestCase):
         out = self.run_tool("candidates", [dict(unnamed, url="https://jobs.test/unnamed/")])
         self.assertEqual((out["selected"], out["already_seen"]), ([], 1))
 
+    def test_websearch_hit_without_a_company_key_does_not_lose_the_batch(self):
+        # Step 1c's WebSearch fallback hits are assembled by the agent, not a
+        # portal CLI, and Step 2 says never to invent a missing company - so a
+        # hit can arrive with no `company` key at all. identity() already reads
+        # that as an unnamed employer; the key computation raised KeyError,
+        # which escaped run() and dropped every other hit in the run.
+        extra = {"first_seen": "2026-10-21", "posted_date": None, "deadline": None, "fit": "medium",
+                 "status": "new", "portal": "websearch", "source": "websearch"}
+        unnamed = {"title": "Data Scientist", "url": "https://jobs.test/ws-unnamed", **extra}
+        named = {"title": "Builder", "company": "Fresh", "url": "https://jobs.test/fresh", **extra}
+        out = self.run_tool("candidates", [unnamed, named])
+        self.assertEqual(out["selected"], [unnamed, named])
+        self.assertEqual(out["invalid"], [])
+
+        out = self.run_tool("store", [unnamed, named])
+        self.assertEqual(out["added"], ["unknown-company_data-scientist", "fresh_builder"])
+
     def test_store_adds_only_new_jobs_and_preserves_ranked_history(self):
         old = {"legacy_key": {"title": "Engineer", "company": "Acme", "url": "https://jobs.test/old", "status": "ranked", "rank_score": 91}}
         self.state.parent.mkdir()
