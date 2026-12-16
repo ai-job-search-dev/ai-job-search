@@ -1,5 +1,5 @@
 ---
-framework_version: 1.4.13
+framework_version: 1.4.14
 ---
 
 # CV Templates and Tailoring Guide
@@ -167,7 +167,7 @@ Section headings such as `\section{Core Competencies}`, `Professional Experience
 ### Profile Statement / Elevator Pitch (Best Practice)
 This is the most important section to customize. It appears right after `\makecvtitle`.
 
-Write 5-7 lines that function as an "elevator pitch": a concise, compelling introduction explaining why you're qualified for *this specific role*. Focus on what the employer gains from hiring you.
+Write 3-4 lines (the page budget below) that function as an "elevator pitch": a concise, compelling introduction explaining why you're qualified for *this specific role*. Focus on what the employer gains from hiring you.
 
 When the role sits outside your home domain, **lead with the domain-transfer argument** - the one or two sentences connecting your background to their problem (e.g. wave physics to radar signal processing) belong in the profile statement's opening, not buried in the cover letter. It is the strongest card a domain-changer holds; play it first.
 
@@ -185,7 +185,7 @@ Statements labeled *[Used for: <company>_<role>]* were extracted from archived a
 ### Core Competencies / Skills Section (Best Practice)
 Reorder and emphasize based on the role. Use bold category labels.
 
-List **5-7 key competencies** in bullet format, tailored to the specific job. For each competency, briefly explain how it adds value to the position.
+List **5 key competencies** (the page budget below) in bullet format, tailored to the specific job. For each competency, briefly explain how it adds value to the position.
 
 Use the posting's own core term in the matching bullet's bold label when it truthfully applies and is a hard keyword (per `10-echo-traps.md`) - ATS and skim-reading hiring managers match literally, and "MLOps" in a heading outperforms a paraphrase like "ML Deployment".
 
@@ -214,7 +214,7 @@ Claiming a credential not yet held is a factual misstatement, and it is the kind
 
 ### Professional Experience
 - Rewrite bullet points to emphasize aspects most relevant to the target role
-- Use 4-6 bullets for most recent role, 3-4 for previous, 2-3 for older
+- Use 4-5 bullets for the most recent role, 2-3 for the previous one, and 2 for older roles (the page budget below)
 - **Emphasize measurable results** where possible: "Reduced processing time by X%", "Model adopted by the team"
 
 #### Check tenure against visible output
@@ -241,7 +241,7 @@ If there is a gap in your employment history:
 
 ### Publications
 - Include Google Scholar link if applicable
-- Select 3-4 most relevant publications (not always all of them)
+- Select 2-3 most relevant publications (the page budget below; the cutting rules take this to 1-2 if the CV still overflows)
 - For non-academic roles, keep brief
 
 ### Evidence Links
@@ -251,8 +251,7 @@ Wherever the CV names a verifiable artifact - a public project, a hackathon entr
 - Keep format brief, one line each
 
 ### References
-- List 2-4 references with name, title, company, and contact
-- End with: "More references are available upon request."
+- One line: "Available upon request." (the page budget below). Do not list names and contact details on the CV
 - **Do not attach reference letters** - employers typically contact references directly
 
 ### LaTeX Special Characters (important)
