@@ -5,5 +5,5 @@
 !cv/main_example.tex
 !cover_letters/cover_example.tex
 !cover_letters/cover.cls
-!cover_letters/OpenFonts/
+!cover_letters/OpenFonts/fonts/**
 !tools/verify_pdf.py
