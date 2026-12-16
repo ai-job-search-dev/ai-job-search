@@ -16,7 +16,7 @@ You'll need an Anthropic API key or a Claude Pro/Team subscription. See the [Cla
 
 ### Python
 
-Python 3.10+ is required for the salary lookup tool. Check with:
+Python 3.10+ is required for the helpers in `tools/` and for `salary_lookup.py`, which `/apply`, `/rank` and `/scrape` run. Check with:
 
 ```bash
 python3 --version
