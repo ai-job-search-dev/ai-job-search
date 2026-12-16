@@ -76,7 +76,7 @@ def select(jobs: list, seen: dict, tracker: set, *, strict: bool = False) -> tup
                 raise ValueError(f"job {index + 1}: {exc}") from exc
             counts["invalid"].append({"index": index, "error": str(exc)})
             continue
-        key = make_key(job["company"], job["title"], job["url"])
+        key = make_key(job.get("company"), job["title"], job["url"])
         if url in urls or pair in pairs or key in seen:
             counts["already_seen"] += 1
         elif pair in tracker:
@@ -133,7 +133,7 @@ def run(args) -> int:
             raise ValueError("job has an invalid fit or status")
         if job["source"] not in ("cli", "websearch") or not isinstance(job["portal"], str):
             raise ValueError("job has an invalid portal or source")
-        key = make_key(job["company"], job["title"], job["url"])
+        key = make_key(job.get("company"), job["title"], job["url"])
         if key in seen:
             # select() deduplicates on the key too, so this is a job the
             # caller added after calling candidates; keep it out rather than
