@@ -23,7 +23,8 @@
 # edit this workflow itself, so these guards catch accidents and casual
 # attempts, not a determined author - branch protection with required checks
 # and human review of workflow/settings diffs remain the real backstop.
-# Actions are pinned to commit SHAs; the token is read-only, and no checkout
+# Actions are pinned to commits (SHA pins or version tags recorded in
+# actions.lock); the token is read-only, and no checkout
 # leaves it in .git/config (persist-credentials: false) for later steps to read.
 
 name: CI
@@ -71,9 +72,18 @@ jobs:
           python-version: "3.12"
       - run: python tools/security_guards.py
 
+  actions-lock:
+    name: Actions lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/gh-actions-lock@verify/v0.5.1
+
   python-tests:
     name: Python tool tests (Python ${{ matrix.python-version }})
-    needs: [lint, security-guards]
+    needs: [lint, security-guards, actions-lock]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -97,7 +107,7 @@ jobs:
     # uses for its Bash tool on Windows, with stdout left at the Windows default
     # encoding, so a cp1252 crash shows up here the way it does for a user.
     name: Python tool tests (Windows, Python 3.14)
-    needs: [lint, security-guards]
+    needs: [lint, security-guards, actions-lock]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -153,7 +163,7 @@ jobs:
     # README's Linux setup path is apt, so both ends of the moderncv range
     # users actually have stay compiled.
     name: Compile example CV and cover letter (${{ matrix.leg.name }})
-    needs: [lint, security-guards]
+    needs: [lint, security-guards, actions-lock]
     runs-on: ubuntu-latest
     container: ${{ matrix.leg.container }}
     strategy:
@@ -261,7 +271,7 @@ jobs:
 
   cli-checks:
     name: CLI checks ${{ matrix.tool }}
-    needs: [discover-clis, lint, security-guards]
+    needs: [discover-clis, lint, security-guards, actions-lock]
     if: needs.discover-clis.outputs.tools != '[]'
     runs-on: ubuntu-latest
     strategy:
@@ -294,17 +304,18 @@ jobs:
     # !cancelled() plus the explicit result check: a required job skipped
     # because a need failed counts as passing.
     name: CLI checks result
-    needs: [discover-clis, cli-checks]
+    needs: [discover-clis, cli-checks, actions-lock]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - env:
           DISCOVER: ${{ needs.discover-clis.result }}
           CHECKS: ${{ needs.cli-checks.result }}
+          LOCK: ${{ needs.actions-lock.result }}
           TOOLS: ${{ needs.discover-clis.outputs.tools }}
         run: |
-          echo "discover-clis: $DISCOVER, cli-checks: $CHECKS, tools: $TOOLS"
-          [ "$DISCOVER" = success ] && { [ "$CHECKS" = success ] || { [ "$CHECKS" = skipped ] && [ "$TOOLS" = '[]' ]; }; }
+          echo "discover-clis: $DISCOVER, cli-checks: $CHECKS, actions-lock: $LOCK, tools: $TOOLS"
+          [ "$DISCOVER" = success ] && [ "$LOCK" = success ] && { [ "$CHECKS" = success ] || { [ "$CHECKS" = skipped ] && [ "$TOOLS" = '[]' ]; }; }
 
   placeholder-integrity:
     name: Placeholder integrity (upstream template only)

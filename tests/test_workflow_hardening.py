@@ -73,9 +73,23 @@ class WorkflowHardeningTests(unittest.TestCase):
             job.append(line)
 
         with self.subTest(requirement="security guard dependency"):
-            self.assertIn("    needs: [discover-clis, lint, security-guards]", job)
+            self.assertIn("    needs: [discover-clis, lint, security-guards, actions-lock]", job)
         with self.subTest(requirement="lifecycle scripts disabled"):
             self.assertIn("      - run: bun install --ignore-scripts", job)
+
+    def test_cli_result_gate_waits_for_actions_lock(self):
+        workflow = (WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8")
+        _, header, remainder = workflow.partition("\n  cli-checks-result:\n")
+        self.assertTrue(header, "cli-checks-result job is missing")
+        job = []
+        for line in remainder.splitlines():
+            if line.strip() and indent(line) <= 2:
+                break
+            job.append(line)
+
+        self.assertIn("    needs: [discover-clis, cli-checks, actions-lock]", job)
+        self.assertIn("          LOCK: ${{ needs.actions-lock.result }}", job)
+        self.assertIn('[ "$LOCK" = success ]', "\n".join(job))
 
 
 if __name__ == "__main__":
