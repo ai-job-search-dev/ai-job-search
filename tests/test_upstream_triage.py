@@ -323,6 +323,5 @@ class WorkflowGuardTests(unittest.TestCase):
         self.assertNotIn("secrets.", text)
 
 
-
 if __name__ == "__main__":
     unittest.main()

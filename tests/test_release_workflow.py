@@ -22,6 +22,5 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("contents: write", self.text.split("\njobs:", 1)[1])
 
 
-
 if __name__ == "__main__":
     unittest.main()
