@@ -33,15 +33,17 @@ FROM base AS cv
 WORKDIR /workspace/cv
 COPY cv/main_example.tex .
 RUN lualatex -interaction=nonstopmode -halt-on-error main_example.tex
+# The Overfull \hbox check guards #933: \cventry once sized itself with
+# \maincolumnwidth inside an itemize item and overflowed the right margin by 1em.
 RUN set -eu; \
     test -f main_example.pdf; \
     if grep -q '^!' main_example.log; then \
-      echo '::error::lualatex reported errors compiling cv/main_example.tex' >&2; \
+      echo 'ERROR: lualatex reported errors compiling cv/main_example.tex' >&2; \
       grep -A3 '^!' main_example.log >&2; \
       exit 1; \
     fi; \
     if grep -qF 'Overfull \hbox' main_example.log; then \
-      echo '::error::cv/main_example.tex overflows the text width (Overfull \hbox)' >&2; \
+      echo 'ERROR: cv/main_example.tex overflows the text width (Overfull \hbox)' >&2; \
       grep -F -A2 'Overfull \hbox' main_example.log >&2; \
       exit 1; \
     fi
@@ -54,7 +56,7 @@ RUN xelatex -interaction=nonstopmode -halt-on-error cover_example.tex
 RUN set -eu; \
     test -f cover_example.pdf; \
     if grep -q '^!' cover_example.log; then \
-      echo '::error::xelatex reported errors compiling cover_letters/cover_example.tex' >&2; \
+      echo 'ERROR: xelatex reported errors compiling cover_letters/cover_example.tex' >&2; \
       grep -A3 '^!' cover_example.log >&2; \
       exit 1; \
     fi
