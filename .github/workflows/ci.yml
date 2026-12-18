@@ -23,7 +23,8 @@
 # edit this workflow itself, so these guards catch accidents and casual
 # attempts, not a determined author - branch protection with required checks
 # and human review of workflow/settings diffs remain the real backstop.
-# Actions are pinned to commit SHAs; the token is read-only, and no checkout
+# Actions are pinned to commits (SHA pins or version tags recorded in
+# actions.lock); the token is read-only, and no checkout
 # leaves it in .git/config (persist-credentials: false) for later steps to read.
 
 name: CI
@@ -46,11 +47,11 @@ jobs:
     name: Lint skills, commands, settings
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - run: pip install pyyaml
@@ -63,13 +64,22 @@ jobs:
     name: Security guards (permissions, gitignore, manifests)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - run: python tools/security_guards.py
+
+  actions-lock:
+    name: Actions lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/gh-actions-lock@verify/v0.5.1
 
   python-tests:
     name: Python tool tests (Python ${{ matrix.python-version }})
@@ -80,10 +90,10 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install Excel integration test dependency
@@ -100,10 +110,10 @@ jobs:
     needs: [lint, security-guards]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.14"
       - name: Install Excel integration test dependency
@@ -123,7 +133,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Probe Dependency graph availability
@@ -141,7 +151,7 @@ jobs:
           fi
       - name: Dependency review
         if: steps.graph.outputs.enabled == 'true'
-        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        uses: actions/dependency-review-action@v5.0.1
         with:
           fail-on-severity: high
 
@@ -165,7 +175,7 @@ jobs:
           - name: debian-bookworm
             container: debian:bookworm
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install apt-packaged TeX Live (bookworm leg)
@@ -246,7 +256,7 @@ jobs:
     outputs:
       tools: ${{ steps.list.outputs.tools }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - id: list
@@ -269,10 +279,10 @@ jobs:
       matrix:
         tool: ${{ fromJSON(needs.discover-clis.outputs.tools) }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: oven-sh/setup-bun@v2.2.0
       - run: bun install --ignore-scripts
         working-directory: .agents/skills/${{ matrix.tool }}/cli
       - run: bun run typecheck
@@ -311,7 +321,7 @@ jobs:
     if: github.repository == 'ai-job-search-dev/ai-job-search'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Tracked template files must keep their placeholder tokens

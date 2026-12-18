@@ -77,6 +77,54 @@ class WorkflowHardeningTests(unittest.TestCase):
         with self.subTest(requirement="lifecycle scripts disabled"):
             self.assertIn("      - run: bun install --ignore-scripts", job)
 
+    def test_workflow_actions_are_covered_by_lockfile(self):
+        lockfile = WORKFLOW_DIR / "actions.lock"
+        file = lockfile.read_text(encoding="utf-8")
+        lines = file.splitlines()
+        workflows, dependencies = {}, {}
+        section = current = None
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if line == "workflows:":
+                section, current = "workflows", None
+                continue
+            if line == "dependencies:":
+                section, current = "dependencies", None
+                continue
+            if section == "workflows":
+                if indent(line) == 4:
+                    current = stripped.rstrip(":").strip("'")
+                    workflows[current] = []
+                elif indent(line) == 8 and stripped.startswith("- "):
+                    workflows[current].append(stripped[2:].strip("'"))
+            elif section == "dependencies" and indent(line) == 4:
+                current = stripped.rstrip(":").strip("'")
+                dependencies[current] = {}
+            elif section == "dependencies" and indent(line) == 8 and current:
+                key, _, value = stripped.partition(":")
+                dependencies[current][key] = value.strip().strip("'")
+
+        repo_root = WORKFLOW_DIR.parent.parent
+        for path in WORKFLOWS:
+            rel = path.relative_to(repo_root).as_posix()
+            with self.subTest(workflow=rel, requirement="listed in workflows"):
+                self.assertIn(rel, workflows)
+            refs = workflows.get(rel, [])
+            for line in path.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if stripped.startswith(("- uses:", "uses:")):
+                    ref = stripped.split("uses:", 1)[1].split()[0]
+                    with self.subTest(workflow=rel, ref=ref):
+                        self.assertIn(ref, refs)
+
+        for refs in workflows.values():
+            for ref in refs:
+                with self.subTest(ref=ref, requirement="locked commit"):
+                    commit = dependencies.get(ref, {}).get("commit", "")
+                    self.assertRegex(commit, r"^sha1-[0-9a-f]{40}$")
+
 
 if __name__ == "__main__":
     unittest.main()
