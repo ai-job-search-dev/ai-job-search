@@ -8,7 +8,8 @@ makes the obvious payload classes visible deterministically, before Step 1
 evaluates anything:
 
   * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
-    color:transparent, clip/clip-path, off-screen positioning, a zero-height
+    color:transparent, text under 1.25:1 contrast against an inline background
+    (white on white), clip/clip-path, off-screen positioning, a zero-height
     or zero-width box with overflow:hidden, the `hidden` attribute,
     aria-hidden; the style value is read the way a browser reads it, with
     entities decoded and CSS comments removed) - removed from the text; its content is scanned,
@@ -471,6 +472,55 @@ def _is_hidden(raw_attrs: str) -> bool:
     return bool(COLLAPSED_BOX.search(style) and CLIPPED.search(style))
 
 
+# Text in nearly the background's colour (white on white) is hidden from a
+# reader as surely as display:none (#785). Colours are read from inline styles
+# only, the background from the element or its nearest ancestor that sets one;
+# with no known background (the page's own stylesheet decides it) nothing is
+# hidden. A background image or gradient makes the background unknown.
+# shortcut: hex, rgb()/rgba() and white/black only; add hsl() and the other
+# named colours if a payload uses them.
+CSS_COLOR = re.compile(
+    r"#([0-9a-f]{3}|[0-9a-f]{6})|rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*(?:[,/]\s*(1|1\.0*|100%)\s*)?\)|(white|black)",
+    re.I,
+)
+LOW_CONTRAST = 1.25
+
+
+def _paint(style: str, prop: str):
+    """The element's own colour for prop: (r, g, b), "unknown", or None when unset.
+
+    `background` counts for background-color; the last declaration wins.
+    """
+    value = None
+    for part in style.split(";"):
+        name, sep, val = part.partition(":")
+        name = name.strip().lower()
+        if sep and (name == prop or (prop == "background-color" and name == "background")):
+            value = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip()
+    if value is None or value.lower() in ("", "inherit", "initial", "unset", "currentcolor", "transparent", "none"):
+        return None
+    m = CSS_COLOR.fullmatch(value)
+    if not m:
+        return "unknown"
+    if m.group(1):
+        h = m.group(1)
+        h = "".join(c * 2 for c in h) if len(h) == 3 else h
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    if m.group(2):
+        rgb = tuple(int(m.group(i)) for i in (2, 3, 4))
+        return rgb if max(rgb) <= 255 else "unknown"
+    return (255, 255, 255) if m.group(6).lower() == "white" else (0, 0, 0)
+
+
+def _contrast(a, b) -> float:
+    def lum(rgb):
+        c = [v / 255 for v in rgb]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def clean_html(markup: str):
     """Visible text and the hidden content that was removed.
 
@@ -498,6 +548,7 @@ def clean_html(markup: str):
     visible = []
     hidden_buf = []
     stack = []  # open element names, innermost last
+    paint = []  # (text colour, background) in effect at each stack index
     nav_at = set()  # stack indices of open navigation elements
     hidden_at = None  # stack index of the element that started the hidden run
     pos = 0
@@ -521,6 +572,7 @@ def clean_html(markup: str):
     def pop_to(index):
         nonlocal nav_at
         del stack[index:]
+        del paint[index:]
         nav_at = {i for i in nav_at if i < index}
         if hidden_at is not None and hidden_at >= len(stack):
             flush_hidden()
@@ -555,9 +607,16 @@ def clean_html(markup: str):
             pop_to(len(stack) - 1)
         stack.append(name)
         idx = len(stack) - 1
+        style = _style(_attrs(raw_attrs))
+        own = (_paint(style, "color"), _paint(style, "background-color"))
+        fg, bg = (o or inherited for o, inherited in zip(own, paint[-1] if paint else (None, None)))
+        paint.append((fg, bg))
         if is_nav:
             nav_at.add(idx)
-        if hidden_at is None and _is_hidden(raw_attrs):
+        faint = any(own) and isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST
+        if hidden_at is None and faint and not is_hidden and not is_nav:
+            hidden_parts.extend(URL.findall(html.unescape(raw_attrs)))
+        if hidden_at is None and (_is_hidden(raw_attrs) or faint):
             hidden_at = idx
     emit(markup[pos:])
     if hidden_at is not None:
