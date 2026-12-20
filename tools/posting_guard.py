@@ -489,14 +489,24 @@ LOW_CONTRAST = 1.25
 def _paint(style: str, prop: str):
     """The element's own colour for prop: (r, g, b), "unknown", or None when unset.
 
-    `background` counts for background-color; the last declaration wins.
+    `background` counts for background-color; the last declaration wins. A
+    background-image layer makes the background unknown; a background of
+    currentColor is returned as "currentcolor" for the caller to resolve.
     """
-    value = None
+    value = image = None
     for part in style.split(";"):
         name, sep, val = part.partition(":")
         name = name.strip().lower()
+        val = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip()
         if sep and (name == prop or (prop == "background-color" and name == "background")):
-            value = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip()
+            value = val
+            image = None  # the shorthand resets the image layer; one in it fails CSS_COLOR below
+        elif sep and prop == "background-color" and name == "background-image":
+            image = val.lower()
+    if image not in (None, "", "none", "initial", "unset"):
+        return "unknown"
+    if prop == "background-color" and (value or "").lower() == "currentcolor":
+        return "currentcolor"
     if value is None or value.lower() in ("", "inherit", "initial", "unset", "currentcolor", "transparent", "none"):
         return None
     m = CSS_COLOR.fullmatch(value)
@@ -554,7 +564,12 @@ def clean_html(markup: str):
     pos = 0
 
     def emit(text):
-        (visible if hidden_at is None else hidden_buf).append(text)
+        if hidden_at is None and not (paint and paint[-1][2]):
+            if hidden_buf and text.strip():
+                flush_hidden()  # a faint run ended
+            visible.append(text)
+        else:
+            hidden_buf.append(text)
 
     def flush_hidden():
         nonlocal hidden_at
@@ -609,18 +624,21 @@ def clean_html(markup: str):
         idx = len(stack) - 1
         style = _style(_attrs(raw_attrs))
         own = (_paint(style, "color"), _paint(style, "background-color"))
-        fg, bg = (o or inherited for o, inherited in zip(own, paint[-1] if paint else (None, None)))
-        paint.append((fg, bg))
+        fg, bg = (o or inherited for o, inherited in zip(own, paint[-1][:2] if paint else (None, None)))
+        if bg == "currentcolor":
+            bg = fg
+        # Faint is decided per text run, not per subtree: a child that sets
+        # readable colours inside a faint container stays visible.
+        faint = isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST
+        paint.append((fg, bg, faint))
         if is_nav:
             nav_at.add(idx)
-        faint = any(own) and isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST
         if hidden_at is None and faint and not is_hidden and not is_nav:
             hidden_parts.extend(URL.findall(html.unescape(raw_attrs)))
-        if hidden_at is None and (_is_hidden(raw_attrs) or faint):
+        if hidden_at is None and _is_hidden(raw_attrs):
             hidden_at = idx
     emit(markup[pos:])
-    if hidden_at is not None:
-        flush_hidden()
+    flush_hidden()
 
     text = html.unescape("".join(visible))
     return _fold(text), {"hidden_blocks": hidden_blocks, "hidden_text": "\n".join(hidden_parts)}
