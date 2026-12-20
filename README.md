@@ -222,7 +222,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 
 The `/apply` command runs a **drafter-reviewer workflow** with mandatory PDF compilation:
 
-1. **Parse** the job posting (URL or text)
+1. **Read the job posting** from the URL or pasted text and extract its key details
 2. **Evaluate fit** against your profile (skills, experience, culture, location, career alignment)
 3. **Draft** a tailored CV and cover letter in LaTeX
 4. **Spawn a reviewer agent** that researches the company and critiques the drafts
