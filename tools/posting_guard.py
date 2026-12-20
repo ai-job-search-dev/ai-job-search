@@ -7,9 +7,10 @@ instructions") is only as strong as the model's adherence to it. This tool
 makes the obvious payload classes visible deterministically, before Step 1
 evaluates anything:
 
-  * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
-    color:transparent, clip/clip-path, off-screen positioning, a zero-height
-    or zero-width box with overflow:hidden, the `hidden` attribute,
+  * hidden HTML (display:none, visibility:hidden, content-visibility:hidden,
+    opacity:0 or filter:opacity(0), font-size:0, color:transparent,
+    clip/clip-path, off-screen positioning, a zero-height or zero-width box
+    with overflow:hidden or clip, the `hidden` attribute,
     aria-hidden; the style value is read the way a browser reads it, with
     entities decoded and CSS comments removed) - removed from the text; its content is scanned,
     and reported as excerpts under `hidden_blocks`. Comments and
@@ -178,6 +179,8 @@ HIDDEN_STYLE = re.compile(
     r"|font-size\s*:\s*(?:0+(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|(?:0?\.\d+|[12](?:\.\d+)?)(?:px|pt)(?![\w.%])|0?\.[01]\d*(?:em|rem)(?![\w.%]))"
     r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*(?:[^\s,;()][^,;()]*,\s*)?0+(?:\.0+)?(?![.\d])"
     r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
+    r"|content-visibility\s*:\s*hidden\b"
+    r"|filter\s*:[^;]*\bopacity\(\s*0+(?:\.0+)?%?\s*\)"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
     r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
@@ -447,8 +450,9 @@ CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 # A box collapsed to nothing with its overflow clipped hides its content as
 # surely as display:none. Either half alone is everyday layout CSS (overflow:
 # hidden is on most cards; height:0 is a spacer), so both must be present.
+# overflow:clip clips the same way, without a scroll container.
 COLLAPSED_BOX = re.compile(r"\b(?:max-)?(?:height|width)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
-CLIPPED = re.compile(r"\boverflow(?:-[xy])?\s*:\s*hidden\b", re.I)
+CLIPPED = re.compile(r"\boverflow(?:-[xy])?\s*:\s*(?:hidden|clip)\b", re.I)
 
 
 def _style(attrs: dict) -> str:
