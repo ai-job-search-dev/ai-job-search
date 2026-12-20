@@ -190,7 +190,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 | `/gmail-sync` | Proposes application status updates from your Gmail |
 | `/notion-sync` | Publishes a read-only view of your pipeline to Notion |
 | `/html-report` | Generates an offline dashboard of your applications |
-| `/story` | Helps you write up how your search went, with optional anonymous totals |
+| `/story` | Helps you write up how your search went, with optional name-free totals |
 | `/expand` | Adds competencies found in your public profiles and course syllabi |
 | `/upskill` | Maps your skill gaps and builds a learning plan |
 | `/add-template` | Registers your own CV or cover letter template |
@@ -387,7 +387,7 @@ ai-job-search/
 │   │   ├── interview.md               # /interview stage-specific prep pack + mock interview
 │   │   ├── html-report.md             # /html-report generate application tracker dashboard
 │   │   ├── notion-sync.md             # /notion-sync one-way pipeline view in a Notion database
-│   │   ├── story.md                   # /story help write up how your search went (optional anonymous totals)
+│   │   ├── story.md                   # /story help write up how your search went (optional name-free totals)
 │   │   └── reset.md                   # /reset wipe profile data or documents folder
 │   ├── skills/
 │   │   ├── job-application-assistant/  # Core application skill
@@ -437,7 +437,7 @@ ai-job-search/
 │   ├── robots_check.py                # Gate the browser-header retry against robots.txt
 │   ├── scrape_state.py                # /scrape state: candidates, store, history over seen_jobs.json
 │   ├── security_guards.py             # CI guards: permission allow/ask/deny, skill grants, gitignore, manifests
-│   ├── story_stats.py                 # /story anonymous totals from your tracker and scrape history
+│   ├── story_stats.py                 # /story name-free totals from your tracker and scrape history
 │   ├── upstream_triage.py             # Sort upstream commits into worth-reviewing vs probably-skip
 │   ├── verify_layout.py               # Measure a compiled PDF's page layout (holes, orphans, footer collisions)
 │   ├── verify_pdf.py                  # Verify a compiled PDF's page count and extractable text

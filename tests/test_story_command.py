@@ -40,9 +40,23 @@ class StoryCommandTests(unittest.TestCase):
     def test_not_now_offers_later_routes_before_any_tool(self):
         start = self.text.index("No problem. Whenever you're ready")
         reply = self.text[start:self.text.index("\n", start)]
-        for needle in ("/story", "discussions/new?category=stories", EMAIL):
+        for needle in ("/story", "discussions/new?category=stories", EMAIL,
+                       "(we use it only the way you allow and delete it if you ask)"):
             self.assertIn(needle, reply)
         self.assertLess(start, self.text.index("story_stats.py"))
+
+    def test_step_2_says_what_to_do_when_the_script_fails(self):
+        step = self.text[self.text.index("## Step 2"):self.text.index("## Step 3")]
+        self.assertIn("If the script does not run or prints no JSON, say stats are unavailable and "
+                      "continue as choice 2. Never open or count the files any other way.", step)
+
+    def test_quote_options_match_the_form_exactly(self):
+        for option in ("Yes, with my GitHub name", "Yes, anonymously", "No, please don't quote it"):
+            self.assertIn(option, self.text)
+
+    def test_profile_wording_is_consistent(self):
+        self.assertIn("The one exception is Step 4: flag names already known from it.", self.text)
+        self.assertNotIn("not CLAUDE.md, not profile skill files, not memory", self.text)
 
     def test_never_reads_raw_data_directly(self):
         for line in self.text.splitlines():
@@ -73,6 +87,8 @@ class StoryPointersTests(unittest.TestCase):
         text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("| `/story` |", text)
         self.assertIn("Twelve more commands", text)
+        self.assertIn("optional name-free totals", text)
+        self.assertNotIn("anonymous totals", text)
         self.assertIn("story.md", text[text.index("\u251c\u2500\u2500 .claude/"):])
 
     def test_form_states_account_and_email(self):

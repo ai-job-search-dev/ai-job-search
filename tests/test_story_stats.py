@@ -187,6 +187,33 @@ class StoryStatsTests(unittest.TestCase):
         make_fork(self.tmp, tracker_rows=ROWS[1:2], encoding="utf-8-sig")
         self.assertEqual(story_stats.collect(self.tmp, today=TODAY)["applications"], 1)
 
+    def test_bom_legacy_header_and_short_row_count(self):
+        header = ",".join(report_data.FIELDS[:13]) + "\n" + \
+            "2026-08-22,Globex,,Data Lead,,applied,,,,,,,\n" + \
+            "2026-08-23,Initech,,Platform Engineer,"
+        make_fork(self.tmp, header=header, encoding="utf-8-sig")
+        r = story_stats.collect(self.tmp, today=TODAY)
+        self.assertEqual(r["applications"], 2)
+        self.assertEqual(r["notes"], ["no scrape history found"])
+
+    def test_future_resolved_date_is_ignored(self):
+        self.standard(outcomes={ACME: OUTCOME.replace("2026-10-20", "2027-10-20")})
+        r = story_stats.collect(self.tmp, today=TODAY)
+        self.assertEqual(r["days_basis"], "today")
+        self.assertEqual(r["days_to_hire"], (TODAY - datetime.date(2026, 8, 1)).days)
+
+    def test_start_uses_earliest_of_scrape_and_tracker(self):
+        seen = {"u1": {"portal": "a", "first_seen": "2026-11-01"}}
+        self.standard(seen=seen)
+        r = story_stats.collect(self.tmp, today=TODAY)
+        self.assertEqual((r["days_to_hire"], r["days_basis"]), (61, "hire"))
+
+    def test_deeply_nested_seen_jobs_is_unreadable_not_a_crash(self):
+        self.standard(seen=("[" * 100000).encode("utf-8"))
+        r = story_stats.collect(self.tmp, today=TODAY)
+        self.assertIsNone(r["postings_scanned"])
+        self.assertIn("scrape history could not be read", r["notes"])
+
     def test_two_hires_use_latest_resolved_date(self):
         rows = ROWS + [("Soylent", "Chef", "hired", "2026-09-10")]
         self.standard(tracker_rows=rows, outcomes={

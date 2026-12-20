@@ -39,7 +39,7 @@ def _seen(root, today, notes):
     try:
         with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
+    except (OSError, ValueError, RecursionError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         data = None
     entries = data.get("seen") if isinstance(data, dict) and isinstance(data.get("seen"), dict) else data
     if not isinstance(entries, dict):
@@ -64,7 +64,7 @@ def _hire_date(data, today):
         except (OSError, ValueError):
             continue
         d = _day(m.group(1), today) if m else None
-        if d:
+        if d and d <= today:  # a typo'd future date would inflate the days
             found.append(d)
     return max(found) if found else None
 
@@ -86,7 +86,7 @@ def collect(root=".", today=None):
             funnel = [n for _, n in data["funnel"]]
             tracker_days = [d for d in (_day(r["date"], today) for r in data["rows"]) if d]
             hire = _hire_date(data, today)
-    start = min(seen_days) if seen_days else min(tracker_days) if tracker_days else None
+    start = min(seen_days + tracker_days) if seen_days or tracker_days else None
     days, basis = None, None
     if start:
         end, basis = (hire, "hire") if hire else (today, "today")

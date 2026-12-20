@@ -15,8 +15,8 @@ Before any tool call, show this text exactly, then wait for the user's choice:
 
 Before anything else, here is what it does and doesn't do:
 
-- Stats are optional. Only if you choose them does /story open your tracker, application folders and scrape history, and then only to count totals: postings scanned, postings scored, applications, interviews, offers, how many portals you used, and days from your first /scrape to your hire. It never takes company names, roles, contacts, dates, notes or anything from your CV.
-- Claude can already see your profile, as in every session, but /story doesn't use it. Nothing is pre-filled or suggested from it.
+- Stats are optional. Only if you choose them does /story open your tracker, application folders and scrape history, and then only to count totals: postings scanned, postings scored, applications, interviews, offers, how many portals you used, and days from the start of your search to your hire. It never takes company names, roles, contacts, dates, notes or anything from your CV.
+- Claude can already see your profile, as in every session, but /story doesn't use it to write anything. Nothing is pre-filled or suggested from it; it only warns you if your own or an employer's name slipped into the draft.
 - You see every word before it goes anywhere, and you post it yourself. /story never posts, sends or uploads anything.
 - A post on GitHub appears under your GitHub account. "Anonymously" on the form means we won't name you when we quote your story elsewhere, like the README or a post about the project. If you'd rather it isn't linked to your account at all, post from a separate account, email it to Mads at madslorentzen17@gmail.com (we use it only the way you allow and delete it if you ask), or keep it to yourself.
 
@@ -31,7 +31,7 @@ How would you like to go on?
 - Choice 3: reply with this text exactly, and end. Run no tool.
 
 ```
-No problem. Whenever you're ready, run /story again, post straight in the Stories category (https://github.com/ai-job-search-dev/ai-job-search/discussions/new?category=stories), or email it to Mads at madslorentzen17@gmail.com.
+No problem. Whenever you're ready, run /story again, post straight in the Stories category (https://github.com/ai-job-search-dev/ai-job-search/discussions/new?category=stories), or email it to Mads at madslorentzen17@gmail.com (we use it only the way you allow and delete it if you ask).
 ```
 
 ---
@@ -44,9 +44,9 @@ No problem. Whenever you're ready, run /story again, post straight in the Storie
 python3 tools/story_stats.py
 ```
 
-The script prints one JSON object of totals and always exits 0. Present the non-null totals as a short list: postings scanned, postings scored, portals used, applications, interviews, offers, and days. Skip every null. If `notes` is non-empty, say plainly which source was missing or unreadable, in your own words, and carry on with what is left.
+The script prints one JSON object of totals and always exits 0. Present the non-null totals as a short list: postings scanned, postings scored, portals used, applications, interviews, offers, and days. Skip every null. If `notes` is non-empty, say plainly which source was missing or unreadable, in your own words, and carry on with what is left. If the script does not run or prints no JSON, say stats are unavailable and continue as choice 2. Never open or count the files any other way.
 
-When `days_basis` is `"hire"`, the days figure is the time from the first /scrape to the hire. When it is `"today"`, call it "days since your first /scrape so far" and never describe it as time to a contract.
+When `days_basis` is `"hire"`, the days figure is the time from the start of your search to the hire. When it is `"today"`, call it "days since the start of your search so far" and never describe it as time to a contract.
 
 Ask which totals to keep, drop or round. Only the kept figures go into the post.
 
@@ -60,7 +60,7 @@ Ask one question at a time, in this order, and wait for each answer:
 2. Country or market, and the portals searched.
 3. Time to a signed contract. Offer `days_to_hire` as a suggestion only when `days_basis` is `"hire"` and the user kept it; otherwise just ask.
 4. The story: what helped, what was missing, anything worth stealing.
-5. Quote permission, with exactly three options: may we quote this story with your name, may we quote it anonymously, or please don't quote it.
+5. Quote permission, with exactly three options: "Yes, with my GitHub name", "Yes, anonymously" or "No, please don't quote it".
 
 Only the story and the quote permission are required; the user may skip the rest. Never pre-fill or suggest a role, field, market or wording from CLAUDE.md, profile skill files or memory. Use only what the user types in this conversation.
 
@@ -95,5 +95,5 @@ End there.
 
 - Never post, send, upload or write files, and never open a browser. The user copies the draft out themselves.
 - Totals only, and only after choice 1. Never name a company, role, contact or date from the user's data.
-- Never use the profile: not CLAUDE.md, not profile skill files, not memory.
+- Never use the profile to write, pre-fill or suggest anything. The one exception is Step 4: flag names already known from it. Never open profile files for this.
 - The user's words are theirs. Do not rewrite, embellish or add to the story.
