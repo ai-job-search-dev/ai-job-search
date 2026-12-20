@@ -47,7 +47,17 @@ KOREAN_PAGE = (
     '<html><head><meta http-equiv="Content-Type" content="text/html; charset=euc-kr">'
     "<title>채용공고</title></head><body><h1>백엔드 개발자 채용</h1></body></html>"
 )
-CONTENT_TYPES = {"/euc-kr.html": "text/html; charset=euc-kr"}
+# No <meta charset>: only the HTTP header says how to read these bytes.
+RUSSIAN_PAGE = (
+    "<html><head><title>Вакансия</title></head><body><h1>Разработчик Python</h1>"
+    "<p>Команда из пяти инженеров в Москве.</p></body></html>"
+)
+CONTENT_TYPES = {
+    "/euc-kr.html": "text/html; charset=euc-kr",
+    "/header-only-cp1251.html": 'text/html; Charset="windows-1251"',
+    "/header-unknown-charset.html": "text/html; charset=utf-7",
+    "/header-no-charset.html": "text/html",
+}
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -73,6 +83,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         elif self.path == "/euc-kr.html":
             body = KOREAN_PAGE.encode("cp949")
+            self.send_response(200)
+        elif self.path in CONTENT_TYPES:
+            body = RUSSIAN_PAGE.encode("cp1251")
             self.send_response(200)
         elif self.path == "/robots.txt":
             body = b"User-agent: *\nAllow: /redirect\nDisallow: /blocked\n"
@@ -467,6 +480,31 @@ class Fetching(FetchPageFixture):
         text = out.split("--- text ---", 1)[1]
         self.assertIn("백엔드 개발자 채용", text)
         self.assertNotIn("\ufffd", text)
+
+    def test_header_only_charset_is_saved_as_utf8_and_reads_through_the_guard(self):
+        # /apply and /rank read the saved file through posting_guard.py, which
+        # never sees the HTTP header, so the file itself has to be readable.
+        code, out, err = self.run_main(
+            f"{self.base}/header-only-cp1251.html", "--out", str(self.out), "--text")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.out.read_bytes(), RUSSIAN_PAGE.encode("utf-8"))
+        self.assertIn(f"size={len(RUSSIAN_PAGE.encode('utf-8'))} ", out)
+        self.assertIn("Разработчик Python", out.split("--- text ---", 1)[1])
+        guard = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "tools" / "posting_guard.py"), "--in", str(self.out), "--html"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(guard.returncode, 0, guard.stderr)
+        self.assertIn("Разработчик Python", guard.stdout)
+        self.assertIn("Команда из пяти инженеров в Москве.", guard.stdout)
+        self.assertNotIn("\ufffd", guard.stdout)
+
+    def test_header_charset_that_cannot_be_used_leaves_the_body_as_sent(self):
+        for path in ("/header-unknown-charset.html", "/header-no-charset.html"):
+            with self.subTest(path=path):
+                code, _, err = self.run_main(f"{self.base}{path}", "--out", str(self.out))
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.out.read_bytes(), RUSSIAN_PAGE.encode("cp1251"))
 
     def test_max_chars_caps_text(self):
         code, out, err = self.run_main(

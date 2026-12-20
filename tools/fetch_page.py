@@ -46,6 +46,8 @@ template and comments removed, including when the closer is missing, entities
 unescaped, whitespace folded), capped at
 --max-chars (default 6000), after a `--- text ---` line. A saved body that is
 not valid UTF-8 is decoded by the charset the page declares (page_decode.py).
+When the page declares none and only the Content-Type header names it, the
+body is saved re-encoded as UTF-8, since a saved file does not carry the header.
 
 Exit codes: 0 fetched; 1 refused by robots policy (go to escalation step 4);
 2 usage or transport error.
@@ -66,7 +68,7 @@ from pathlib import Path
 from urllib.parse import quote, urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from page_decode import decode_page  # noqa: E402
+from page_decode import decode_page, utf8_by_header  # noqa: E402
 from robots_check import BROWSER, gate, route  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -114,19 +116,24 @@ def build_curl_argv(url: str, out: Path, headers: Path, timeout: float, opts=())
     ]
 
 
-def _location(header_text: str) -> str | None:
-    """Read Location from the final response (a proxy may add an earlier one)."""
+def _final_header(header_text: str, name: str) -> str | None:
+    """Read a header from the final response (a proxy may add an earlier one)."""
+    prefix = name.lower() + ":"
     for block in reversed(re.split(r"\r?\n\r?\n", header_text)):
         if not block.startswith("HTTP/"):
             continue
         for line in block.splitlines():
-            if line.lower().startswith("location:"):
+            if line.lower().startswith(prefix):
                 return line.partition(":")[2].strip()
         break
     return None
 
 
-def fetch_with_curl(url: str, out: Path, timeout: float) -> tuple[int, str | None]:
+def _location(header_text: str) -> str | None:
+    return _final_header(header_text, "Location")
+
+
+def fetch_with_curl(url: str, out: Path, timeout: float) -> tuple[int, str | None, str | None]:
     fd, header_name = tempfile.mkstemp(prefix=".fetch_page_headers.")
     os.close(fd)  # curl must be able to open it on Windows too
     headers = Path(header_name)
@@ -140,12 +147,14 @@ def fetch_with_curl(url: str, out: Path, timeout: float) -> tuple[int, str | Non
         if proc.returncode != 0:
             raise RuntimeError(f"curl exit {proc.returncode}")
         code = int(proc.stdout.strip())
-        location = _location(headers.read_text(encoding="iso-8859-1"))
+        header_text = headers.read_text(encoding="iso-8859-1")
+        location = _location(header_text)
+        content_type = _final_header(header_text, "Content-Type")
     finally:
         headers.unlink(missing_ok=True)
     if out.stat().st_size > MAX_BYTES:
         raise RuntimeError(f"response exceeds {MAX_BYTES} bytes after decompression")
-    return code, location
+    return code, location, content_type
 
 
 def strip_tags(markup: str, limit: int) -> str:
@@ -286,13 +295,18 @@ def main(argv=None) -> int:
             os.close(fd)  # curl may reopen the path on Windows
             body = Path(body_name)
             try:
-                code, location = fetch_with_curl(current, body, remaining)
+                code, location, content_type = fetch_with_curl(current, body, remaining)
                 if code in (301, 302, 303, 307, 308) and location:
                     if redirects == MAX_REDIRECTS:
                         raise RuntimeError(f"more than {MAX_REDIRECTS} redirects")
                     # Encode the header's raw bytes before resolving; preserve Unicode in the base URL.
                     current = urljoin(current, quote(location, encoding="iso-8859-1", safe=string.punctuation))
                     continue
+                # A charset named only in the HTTP header is lost once the body is a
+                # file, and posting_guard.py reads the file: save such a body as UTF-8.
+                as_utf8 = utf8_by_header(body.read_bytes(), content_type)
+                if as_utf8 is not None:
+                    body.write_bytes(as_utf8)
                 os.replace(body, out)
                 status = f"HTTP {code} size={out.stat().st_size}"
                 break

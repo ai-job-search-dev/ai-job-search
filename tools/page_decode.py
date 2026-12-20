@@ -13,11 +13,17 @@ label is mapped to the codec browsers use for it ("euc-kr" is read as CP949,
 "iso-8859-1" as windows-1252). A missing or unknown label keeps UTF-8 with
 replacement, and only the labels below are honoured, so a page cannot select
 a codec such as UTF-7.
+
+Some servers name the charset only in the HTTP Content-Type header, which a
+saved file does not carry. fetch_page.py has the header, so for such a page it
+saves the body re-encoded as UTF-8 (utf8_by_header) and every reader of the
+file decodes it with no knowledge of the header.
 """
 
 import re
 
 PRESCAN_BYTES = 1024
+HEADER_CHARSET = re.compile(r";\s*charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]+)", re.I)
 META_CHARSET = re.compile(rb"<meta\b[^>]*?charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]+)", re.I)
 
 _CODECS = {
@@ -62,3 +68,28 @@ def decode_page(raw: bytes) -> str:
     except UnicodeDecodeError:
         pass
     return raw.decode(declared_codec(raw) or "utf-8", errors="replace")
+
+
+def utf8_by_header(raw: bytes, content_type):
+    """The body as UTF-8 when only the Content-Type header says how to read it, else None.
+
+    None leaves the saved bytes as the server sent them: a body that is valid
+    UTF-8, one that declares its own charset (decode_page reads that from the
+    file), a header with no charset or one outside the labels above, and a
+    body the header's codec cannot decode.
+    """
+    try:
+        raw.decode("utf-8")
+        return None
+    except UnicodeDecodeError:
+        pass
+    if declared_codec(raw) is not None:
+        return None
+    match = HEADER_CHARSET.search(content_type or "")
+    codec = LABEL_TO_CODEC.get(match.group(1).lower()) if match else None
+    if codec is None:
+        return None
+    try:
+        return raw.decode(codec).encode("utf-8")
+    except UnicodeDecodeError:
+        return None
