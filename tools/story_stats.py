@@ -41,7 +41,7 @@ def _seen(root, today, notes):
     except (OSError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         data = None
     entries = data.get("seen") if isinstance(data, dict) and isinstance(data.get("seen"), dict) else data
-    if not isinstance(entries, dict) or not entries:
+    if not isinstance(entries, dict):
         notes.append(BAD_SCRAPE)
         return None, None, None, []
     vals = [e for e in entries.values() if isinstance(e, dict)]

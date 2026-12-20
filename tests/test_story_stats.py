@@ -131,6 +131,14 @@ class StoryStatsTests(unittest.TestCase):
         self.assertIsNone(r["postings_scanned"])
         self.assertIn("scrape history could not be read", r["notes"])
 
+    def test_empty_dict_seen_jobs_counts_zero(self):
+        for seen in ({}, {"seen": {}}):
+            with self.subTest(seen=seen):
+                self.standard(seen=seen)
+                r = story_stats.collect(self.tmp, today=TODAY)
+                self.assertEqual((r["postings_scanned"], r["postings_scored"], r["portals_used"]), (0, 0, 0))
+                self.assertEqual(r["notes"], [])
+
     def test_semicolon_tracker_is_generic_note(self):
         self.standard(header=";".join(report_data.FIELDS))
         r = story_stats.collect(self.tmp, today=TODAY)
