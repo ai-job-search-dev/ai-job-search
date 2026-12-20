@@ -7,11 +7,11 @@ instructions") is only as strong as the model's adherence to it. This tool
 makes the obvious payload classes visible deterministically, before Step 1
 evaluates anything:
 
-  * hidden HTML (display:none, visibility:hidden, content-visibility:hidden,
-    opacity:0 or filter:opacity(0), font-size:0, color:transparent,
-    clip/clip-path, off-screen positioning, a zero-height or zero-width box
-    with overflow:hidden or clip, the `hidden` attribute,
-    aria-hidden; the style value is read the way a browser reads it, with
+  * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
+    color:transparent, clip/clip-path, off-screen positioning, a zero-height
+    or zero-width box with overflow:hidden, the `hidden` attribute,
+    aria-hidden, content-visibility:hidden, filter:opacity(0), a collapsed
+    box with overflow:clip; the style value is read the way a browser reads it, with
     entities decoded and CSS comments removed) - removed from the text; its content is scanned,
     and reported as excerpts under `hidden_blocks`. Comments and
     script/style/noscript/svg/template blocks are removed and scanned too but
