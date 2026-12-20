@@ -1833,7 +1833,7 @@ class StyleBlockClasses(GuardFixture):
 
     def test_conditional_and_non_single_class_selectors_stay_visible(self):
         html = (
-            "<html><head>"
+            "<!doctype html><html><head>"
             "<!-- <style>.in-comment { display: none; }</style> -->"
             "<script>const css = '<style>.in-script { display: none; }</style>';</script>"
             "<style media='print'>.print-only { display: none; }</style>"
@@ -1954,9 +1954,58 @@ class StyleBlockClasses(GuardFixture):
         ):
             self.assertNotIn(secret, text)
 
+    def test_unclosed_rule_at_eof_still_hides(self):
+        html = (
+            "<!doctype html><html><head>"
+            "<style>.hide-eof { display: none</style>"
+            "<style>.hide-eof-comment { display: none /* open</style>"
+            "<style>@media (min-width: 768px) { .media-eof { display: none</style>"
+            "</head><body>"
+            "<p>Visible posting.</p>"
+            "<p class='media-eof'>Visible media-eof</p>"
+            "<div class='hide-eof'>secret-eof</div>"
+            "<div class='hide-eof-comment'>secret-eof-comment</div>"
+            "</body></html>"
+        )
+        text, f = posting_guard.guard(html, "html")
+        self.assertIn("Visible posting.", text)
+        self.assertIn("Visible media-eof", text)
+        self.assertNotIn("secret-eof", text)
+        self.assertNotIn("secret-eof-comment", text)
+        self.assertEqual(f["hidden_blocks"], ["secret-eof", "secret-eof-comment"])
+
+    def test_quirks_mode_matches_class_names_case_insensitively(self):
+        quirks_html = (
+            "<html><head><style>.CaseCheck { display: none; }</style></head>"
+            "<body><p>Visible posting.</p><div class='casecheck'>secret-quirks</div></body></html>"
+        )
+        text, f = posting_guard.guard(quirks_html, "html")
+        self.assertIn("Visible posting.", text)
+        self.assertNotIn("secret-quirks", text)
+        self.assertEqual(f["hidden_blocks"], ["secret-quirks"])
+
+        standards_with_comment = (
+            "<!-- leading comment -->\n<!doctype html>"
+            "<html><head><style>.CaseCheck { display: none; }</style></head>"
+            "<body><p class='casecheck'>Visible standards</p></body></html>"
+        )
+        text, f = posting_guard.guard(standards_with_comment, "html")
+        self.assertIn("Visible standards", text)
+        self.assertEqual(f["hidden_blocks"], [])
+
+        fake_doctype_html = (
+            "<!doctype htmlfoo>"
+            "<html><head><style>.CaseCheck { display: none; }</style></head>"
+            "<body><p>Visible.</p><div class='casecheck'>secret-quirks-fake-dt</div></body></html>"
+        )
+        text, f = posting_guard.guard(fake_doctype_html, "html")
+        self.assertNotIn("secret-quirks-fake-dt", text)
+        self.assertEqual(f["hidden_blocks"], ["secret-quirks-fake-dt"])
+
     def test_large_style_block_is_linear(self):
         rules = "".join(f".c{i}{{color:#111;margin:{i}px}}" for i in range(4000))
-        html = f"<html><head><style>{rules}.h{{display:none}}</style></head><body><p class='c1'>Visible</p><div class='h'>Hidden</div></body></html>"
+        stray = "x" + ";" * 40000 + " " * 40000 + ";"
+        html = f"<html><head><style>{stray}{rules}.h{{display:none}}</style></head><body><p class='c1'>Visible</p><div class='h'>Hidden</div></body></html>"
         start = time.monotonic()
         text, _ = posting_guard.guard(html, "html")
         elapsed = time.monotonic() - start

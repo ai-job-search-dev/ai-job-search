@@ -449,6 +449,8 @@ CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 STYLE_BLOCK = re.compile(r"^<style\b([^>]*)>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
 SIMPLE_CLASS = re.compile(r"^\.[A-Za-z_-][\w-]*$")
 IMPORTANT = re.compile(r"\s*!\s*important\s*$", re.I)
+ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+DOCTYPE_HTML = re.compile(r"<!doctype\s+html(?:\s|>)", re.I)
 # A box collapsed to nothing with its overflow clipped hides its content as
 # surely as display:none. Either half alone is everyday layout CSS (overflow:
 # hidden is on most cards; height:0 is a spacer), so both must be present.
@@ -479,12 +481,31 @@ def _style_hides(style: str) -> bool:
     return bool(COLLAPSED_BOX.search(style) and CLIPPED.search(style))
 
 
+def _is_quirks_mode(markup: str) -> bool:
+    """True when a document lacks a leading HTML5 doctype (case-insensitive classes)."""
+    i = 0
+    n = len(markup)
+    while i < n:
+        if markup[i].isspace() or markup[i] == "\ufeff":
+            i += 1
+            continue
+        if markup.startswith("<!--", i):
+            end = markup.find("-->", i + 4)
+            if end == -1:
+                return True
+            i = end + 3
+            continue
+        return not DOCTYPE_HTML.match(markup, i)
+    return True
+
+
 def _iter_css_blocks(css: str):
     """Yield top-level (selector, body) pairs in linear time.
 
     Skips CSS comments (including an unclosed `/*` running to EOF), respects
-    quoted strings with backslash escapes, and ignores everything inside nested
-    blocks such as @media, @supports, @keyframes, @layer, or @container.
+    quoted strings with backslash escapes, auto-closes a final depth-1 rule at
+    EOF per CSS Syntax Level 3, and ignores everything inside nested blocks
+    such as @media, @supports, @keyframes, @layer, or @container.
     """
     n = len(css)
     i = 0
@@ -529,15 +550,20 @@ def _iter_css_blocks(css: str):
                     selector = ""
         elif ch == ";" and depth == 0:
             # Drop semicolon-terminated at-rules (@import, @charset, ...) so
-            # they don't prefix the following selector.
-            if "".join(buf).lstrip().startswith("@"):
+            # they don't prefix the following selector. Leading whitespace at
+            # depth 0 is skipped below, so buf[0] is O(1).
+            if buf and buf[0] == "@":
                 buf.clear()
-            else:
+            elif buf:
                 buf.append(ch)
         else:
-            if depth <= 1:
+            if depth == 0 and not buf and ch.isspace():
+                pass
+            elif depth <= 1:
                 buf.append(ch)
         i += 1
+    if depth == 1 and selector and not selector.startswith("@"):
+        yield selector, "".join(buf)
 
 
 def _parse_declarations(body: str):
@@ -579,13 +605,15 @@ def _parse_declarations(body: str):
         i += 1
 
 
-def _extract_class_rules(style_markup: str, class_rules: dict, seq: int) -> int:
+def _extract_class_rules(style_markup: str, class_rules: dict, seq: int, quirks: bool = False) -> int:
     """Record top-level unconditional single-class rules from a <style> block.
 
     External linked stylesheets are out of scope (posting_guard runs offline).
     Rules inside @media/@supports/@keyframes and compound, descendant, attribute
     or pseudo-class selectors are skipped so conditional or state-dependent
-    styles do not hide visible text.
+    styles do not hide visible text. Conditional @media overrides are also not
+    trusted to cancel a top-level hide rule (otherwise `@media print { .h {
+    display: block } }` or an unreachable viewport query would bypass the gate).
     """
     match = STYLE_BLOCK.match(style_markup)
     if not match:
@@ -598,7 +626,8 @@ def _extract_class_rules(style_markup: str, class_rules: dict, seq: int) -> int:
         for raw_sel in selector_list.split(","):
             sel = raw_sel.strip()
             if SIMPLE_CLASS.match(sel):
-                classes.append(sel[1:])
+                cls = sel[1:]
+                classes.append(cls.translate(ASCII_LOWER) if quirks else cls)
         if not classes:
             continue
         decls = list(_parse_declarations(body))
@@ -615,7 +644,7 @@ def _extract_class_rules(style_markup: str, class_rules: dict, seq: int) -> int:
     return seq
 
 
-def _is_hidden(raw_attrs: str, name: str = "", class_rules=None) -> bool:
+def _is_hidden(raw_attrs: str, name: str = "", class_rules=None, quirks: bool = False) -> bool:
     attrs = _attrs(raw_attrs)
     if name in CLOSED_UNLESS_OPEN and "open" not in attrs:
         return True
@@ -623,7 +652,10 @@ def _is_hidden(raw_attrs: str, name: str = "", class_rules=None) -> bool:
         return True
     style = _style(attrs)
     if class_rules and "class" in attrs:
-        matched = [class_rules[c] for c in html.unescape(attrs["class"]).split() if c in class_rules]
+        tokens = html.unescape(attrs["class"]).split()
+        if quirks:
+            tokens = [t.translate(ASCII_LOWER) for t in tokens]
+        matched = [class_rules[c] for c in tokens if c in class_rules]
         if matched:
             merged: dict = {}
             for entry in matched:
@@ -667,6 +699,7 @@ def clean_html(markup: str):
     tag is ignored, as browsers do; unterminated comments and script/style
     blocks hide to the end of input, as browsers do.
     """
+    quirks = _is_quirks_mode(markup)
     hidden_parts = []
     hidden_blocks = []
     class_rules: dict = {}
@@ -676,7 +709,7 @@ def clean_html(markup: str):
         nonlocal css_seq
         raw_block = match.group(0)
         if match.lastindex and (match.group(1) or "").lower() == "style":
-            css_seq = _extract_class_rules(raw_block, class_rules, css_seq)
+            css_seq = _extract_class_rules(raw_block, class_rules, css_seq, quirks)
         inner = re.sub(r"<!--|-->", " ", raw_block)
         inner = re.sub(r"<[^>]+>", " ", inner)
         hidden_parts.append(html.unescape(inner))
@@ -734,7 +767,7 @@ def clean_html(markup: str):
                 pop_to(index)
             continue  # a closer with no matching opener is ignored
         is_nav = bool(nav_at) or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
-        el_hidden = _is_hidden(raw_attrs, name, class_rules)
+        el_hidden = _is_hidden(raw_attrs, name, class_rules, quirks)
         is_hidden = (hidden_at is not None) or el_hidden
         if is_hidden and not is_nav:
             for u in URL.findall(html.unescape(raw_attrs)):
