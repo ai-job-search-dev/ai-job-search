@@ -39,5 +39,23 @@ class TestGmailQueryOperators(unittest.TestCase):
         )
 
 
+class TestAddressesComeFromTheMessage(unittest.TestCase):
+    """#928: the Gmail connector's search list showed `first.last@company.example`
+    as `firstlast@company.example`; a note drafted from it bounced. The address
+    /gmail-sync records in outcome.md is what a later session writes to."""
+
+    def setUp(self):
+        self.text = GMAIL_SYNC.read_text(encoding="utf-8")
+
+    def test_the_recorded_sender_is_taken_from_get_thread(self):
+        step = self.text.split("Source: \"<subject>\" from <sender>", 1)[1].split("\n3. ", 1)[0]
+        self.assertIn("get_thread", step)
+        self.assertIn("never from a `search_threads` result", step)
+
+    def test_the_rule_is_listed_with_the_important_rules(self):
+        rules = self.text.split("## Important Rules", 1)[1]
+        self.assertRegex(rules, r"(?m)^11\. \*\*An email address comes from the message, never from the search list\.\*\*")
+
+
 if __name__ == "__main__":
     unittest.main()
