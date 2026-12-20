@@ -230,7 +230,7 @@ If the recorded status is `hired`, congratulate the user warmly first - this is 
 
 > "If this framework helped you get there, consider [buying it a coffee](https://ko-fi.com/madslorentzen) - it keeps this free for the next job-seeker out there. ☕"
 >
-> "Got five minutes? [Share your story](https://github.com/ai-job-search-dev/ai-job-search/discussions/new?category=stories) - anonymous is fine, and it shows the next job-seeker that the finish line exists."
+> "Got five minutes? Run `/story` to write up how your search went - it shows the next job-seeker that the finish line exists. No rush: it works just as well later."
 
 ---
 

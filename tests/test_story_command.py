@@ -61,5 +61,30 @@ class StoryCommandTests(unittest.TestCase):
             self.assertIn(entry, security_guards.ALLOWED_PERMISSIONS)
 
 
+class StoryPointersTests(unittest.TestCase):
+    def test_outcome_hired_moment_points_at_story(self):
+        text = (REPO_ROOT / ".claude" / "commands" / "outcome.md").read_text(encoding="utf-8")
+        start = text.index("If the recorded status is `hired`")
+        paragraph = text[start:text.index("---", start)]
+        self.assertIn("`/story`", paragraph)
+        self.assertIn("https://ko-fi.com/madslorentzen", paragraph)
+
+    def test_readme_lists_story(self):
+        text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("| `/story` |", text)
+        self.assertIn("Twelve more commands", text)
+        self.assertIn("story.md", text[text.index("\u251c\u2500\u2500 .claude/"):])
+
+    def test_form_states_account_and_email(self):
+        raw = (REPO_ROOT / ".github" / "DISCUSSION_TEMPLATE" / "stories.yml").read_text(encoding="utf-8")
+        self.assertIn("appears under your GitHub account", raw)
+        self.assertIn(EMAIL, raw)
+        try:
+            import yaml
+        except ImportError:
+            return
+        yaml.safe_load(raw)
+
+
 if __name__ == "__main__":
     unittest.main()

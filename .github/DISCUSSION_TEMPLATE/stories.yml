@@ -9,6 +9,10 @@ body:
         - Anonymity is completely fine. No company names, dates or personal details are needed.
         - Please don't paste CVs, cover letters, or anything with personal data (yours or an employer's).
         - Near-wins count too: a first interview in months, a final round, an offer you declined.
+
+        **Where it shows up:** your post appears under your GitHub account. "Anonymously" below only means we won't name you when we quote it elsewhere. Rather not link it to your account? Email it to Mads at madslorentzen17@gmail.com instead. We use it only the way you allow and delete it if you ask.
+
+        **Tip:** run `/story` in your fork and it drafts this post with you, with optional totals from your own search data. No rush: share it whenever suits you.
   - type: input
     id: role
     attributes:
