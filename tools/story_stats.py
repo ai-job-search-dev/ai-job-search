@@ -8,6 +8,7 @@ date or file path ever appears, and the notes are fixed strings, never an error 
     python3 tools/story_stats.py [--root PATH]
 """
 import argparse
+import csv
 import datetime
 import json
 import os
@@ -79,7 +80,7 @@ def collect(root=".", today=None):
     else:
         try:
             data = report_data.load(root)
-        except SystemExit:  # its message names the path; say nothing of it
+        except (SystemExit, OSError, ValueError, csv.Error):  # messages and paths name the folder; say nothing of them
             notes.append(BAD_TRACKER)
         else:
             funnel = [n for _, n in data["funnel"]]

@@ -139,6 +139,20 @@ class StoryStatsTests(unittest.TestCase):
                 self.assertEqual((r["postings_scanned"], r["postings_scored"], r["portals_used"]), (0, 0, 0))
                 self.assertEqual(r["notes"], [])
 
+    def test_unexpected_error_in_load_is_generic_note(self):
+        from unittest import mock
+        errors = [OSError("documents/applications/acme_robotics_senior_widget_engineer/outcome.md"),
+                  csv.Error("acme robotics"), ValueError("acme")]
+        for err in errors:
+            with self.subTest(err=type(err).__name__):
+                self.standard()
+                with mock.patch.object(report_data, "load", side_effect=err):
+                    r = story_stats.collect(self.tmp, today=TODAY)
+                for k in ("applications", "interviews", "offers", "hired"):
+                    self.assertIsNone(r[k])
+                self.assertIn("application data could not be read", r["notes"])
+                self.assertNotIn("acme", json.dumps(r).lower())
+
     def test_semicolon_tracker_is_generic_note(self):
         self.standard(header=";".join(report_data.FIELDS))
         r = story_stats.collect(self.tmp, today=TODAY)
