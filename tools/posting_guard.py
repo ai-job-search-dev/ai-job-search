@@ -9,10 +9,11 @@ evaluates anything:
 
   * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
     color:transparent, clip/clip-path, off-screen positioning, a zero-height
-    or zero-width box with overflow:hidden, the `hidden` attribute,
-    aria-hidden, a <dialog> without `open`; the style value is read the way a
-    browser reads it, with entities decoded and CSS comments removed) -
-    removed from the text; its content is scanned,
+    or zero-width box with overflow:hidden, classes hidden by top-level rules
+    in inline `<style>` blocks, the `hidden` attribute, aria-hidden, a
+    <dialog> without `open`; the style value is read the way a browser reads
+    it, with entities decoded and CSS comments removed) - removed from the
+    text; its content is scanned,
     and reported as excerpts under `hidden_blocks`. Comments and
     script/style/noscript/svg/template blocks are removed and scanned too but
     not listed (every page has them);
@@ -445,6 +446,9 @@ def _attrs(raw: str) -> dict:
 
 
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+STYLE_BLOCK = re.compile(r"^<style\b([^>]*)>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
+SIMPLE_CLASS = re.compile(r"^\.[A-Za-z_-][\w-]*$")
+IMPORTANT = re.compile(r"\s*!\s*important\s*$", re.I)
 # A box collapsed to nothing with its overflow clipped hides its content as
 # surely as display:none. Either half alone is everyday layout CSS (overflow:
 # hidden is on most cards; height:0 is a spacer), so both must be present.
@@ -469,16 +473,187 @@ def _style(attrs: dict) -> str:
 CLOSED_UNLESS_OPEN = {"dialog"}
 
 
-def _is_hidden(raw_attrs: str, name: str = "") -> bool:
+def _style_hides(style: str) -> bool:
+    if HIDDEN_STYLE.search(style):
+        return True
+    return bool(COLLAPSED_BOX.search(style) and CLIPPED.search(style))
+
+
+def _iter_css_blocks(css: str):
+    """Yield top-level (selector, body) pairs in linear time.
+
+    Skips CSS comments (including an unclosed `/*` running to EOF), respects
+    quoted strings with backslash escapes, and ignores everything inside nested
+    blocks such as @media, @supports, @keyframes, @layer, or @container.
+    """
+    n = len(css)
+    i = 0
+    depth = 0
+    buf: list[str] = []
+    selector = ""
+    while i < n:
+        ch = css[i]
+        if ch == "/" and i + 1 < n and css[i + 1] == "*":
+            end = css.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            while i < n:
+                c = css[i]
+                buf.append(c)
+                i += 1
+                if c == "\\" and i < n:
+                    buf.append(css[i])
+                    i += 1
+                elif c == quote:
+                    break
+            continue
+        if ch == "{":
+            if depth == 0:
+                selector = "".join(buf).strip()
+                buf.clear()
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0:
+                    body = "".join(buf)
+                    buf.clear()
+                    if selector and not selector.startswith("@"):
+                        yield selector, body
+                    selector = ""
+        elif ch == ";" and depth == 0:
+            # Drop semicolon-terminated at-rules (@import, @charset, ...) so
+            # they don't prefix the following selector.
+            if "".join(buf).lstrip().startswith("@"):
+                buf.clear()
+            else:
+                buf.append(ch)
+        else:
+            if depth <= 1:
+                buf.append(ch)
+        i += 1
+
+
+def _parse_declarations(body: str):
+    """Yield (property, value, important) from a CSS declaration list."""
+    n = len(body)
+    start = 0
+    i = 0
+    parens = 0
+    while i <= n:
+        ch = body[i] if i < n else ";"
+        if ch in ('"', "'") and i < n:
+            quote = ch
+            i += 1
+            while i < n:
+                if body[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if body[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "(":
+            parens += 1
+        elif ch == ")" and parens > 0:
+            parens -= 1
+        elif ch == ";" and parens == 0:
+            decl = body[start:i]
+            start = i + 1
+            prop, sep, val = decl.partition(":")
+            if sep:
+                prop = prop.strip().lower()
+                val = val.strip()
+                important = bool(IMPORTANT.search(val))
+                if important:
+                    val = IMPORTANT.sub("", val).strip()
+                if prop and val:
+                    yield prop, val, important
+        i += 1
+
+
+def _extract_class_rules(style_markup: str, class_rules: dict, seq: int) -> int:
+    """Record top-level unconditional single-class rules from a <style> block.
+
+    External linked stylesheets are out of scope (posting_guard runs offline).
+    Rules inside @media/@supports/@keyframes and compound, descendant, attribute
+    or pseudo-class selectors are skipped so conditional or state-dependent
+    styles do not hide visible text.
+    """
+    match = STYLE_BLOCK.match(style_markup)
+    if not match:
+        return seq
+    media = html.unescape(_attrs(match.group(1)).get("media", "")).strip().lower()
+    if media and media not in ("all", "screen"):
+        return seq
+    for selector_list, body in _iter_css_blocks(match.group(2)):
+        classes = []
+        for raw_sel in selector_list.split(","):
+            sel = raw_sel.strip()
+            if SIMPLE_CLASS.match(sel):
+                classes.append(sel[1:])
+        if not classes:
+            continue
+        decls = list(_parse_declarations(body))
+        if not decls:
+            continue
+        for cls in classes:
+            entry = class_rules.setdefault(cls, {})
+            for prop, val, important in decls:
+                seq += 1
+                prev = entry.get(prop)
+                cand = (important, 0, seq, val)
+                if prev is None or cand[:3] >= prev[:3]:
+                    entry[prop] = cand
+    return seq
+
+
+def _is_hidden(raw_attrs: str, name: str = "", class_rules=None) -> bool:
     attrs = _attrs(raw_attrs)
     if name in CLOSED_UNLESS_OPEN and "open" not in attrs:
         return True
     if "hidden" in attrs or html.unescape(attrs.get("aria-hidden", "")).strip().lower() == "true":
         return True
     style = _style(attrs)
-    if HIDDEN_STYLE.search(style):
-        return True
-    return bool(COLLAPSED_BOX.search(style) and CLIPPED.search(style))
+    if class_rules and "class" in attrs:
+        matched = [class_rules[c] for c in html.unescape(attrs["class"]).split() if c in class_rules]
+        if matched:
+            merged: dict = {}
+            for entry in matched:
+                for prop, cand in entry.items():
+                    prev = merged.get(prop)
+                    if prev is None or cand[:3] >= prev[:3]:
+                        merged[prop] = cand
+            inline_seq = 0
+            for prop, val, important in _parse_declarations(style):
+                inline_seq += 1
+                cand = (important, 1, inline_seq, val)
+                prev = merged.get(prop)
+                if prev is None or cand[:3] >= prev[:3]:
+                    merged[prop] = cand
+            # If the inline style itself matches (for example an unclosed
+            # comment or inset() trick) and no class overrides its hiding
+            # declarations with !important, keep it hidden.
+            combined = ";".join(f"{prop}:{cand[3]}" for prop, cand in merged.items())
+            if _style_hides(combined):
+                return True
+            if style and _style_hides(style):
+                inline_props = {prop for prop, _, _ in _parse_declarations(style)}
+                if not any(
+                    prop in inline_props and cand[0]
+                    for entry in matched
+                    for prop, cand in entry.items()
+                ):
+                    return True
+            return False
+    return _style_hides(style)
 
 
 def clean_html(markup: str):
@@ -494,9 +669,15 @@ def clean_html(markup: str):
     """
     hidden_parts = []
     hidden_blocks = []
+    class_rules: dict = {}
+    css_seq = 0
 
     def collect(match):
-        inner = re.sub(r"<!--|-->", " ", match.group(0))
+        nonlocal css_seq
+        raw_block = match.group(0)
+        if match.lastindex and (match.group(1) or "").lower() == "style":
+            css_seq = _extract_class_rules(raw_block, class_rules, css_seq)
+        inner = re.sub(r"<!--|-->", " ", raw_block)
         inner = re.sub(r"<[^>]+>", " ", inner)
         hidden_parts.append(html.unescape(inner))
         return " "
@@ -553,7 +734,8 @@ def clean_html(markup: str):
                 pop_to(index)
             continue  # a closer with no matching opener is ignored
         is_nav = bool(nav_at) or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
-        is_hidden = (hidden_at is not None) or _is_hidden(raw_attrs, name)
+        el_hidden = _is_hidden(raw_attrs, name, class_rules)
+        is_hidden = (hidden_at is not None) or el_hidden
         if is_hidden and not is_nav:
             for u in URL.findall(html.unescape(raw_attrs)):
                 hidden_parts.append(u)
@@ -567,7 +749,7 @@ def clean_html(markup: str):
         idx = len(stack) - 1
         if is_nav:
             nav_at.add(idx)
-        if hidden_at is None and _is_hidden(raw_attrs, name):
+        if hidden_at is None and el_hidden:
             hidden_at = idx
     emit(markup[pos:])
     if hidden_at is not None:
