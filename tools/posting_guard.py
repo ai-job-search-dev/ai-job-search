@@ -452,18 +452,21 @@ CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 # hidden is on most cards; height:0 is a spacer), so both must be present.
 # hidden on either axis makes the other a scroll container, so both clip;
 # overflow:clip clips only its own axis, so it must be the collapsed one.
-COLLAPSED_BOX = re.compile(r"\b(?:max-)?(height|width)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
-OVERFLOW = re.compile(r"(?<![\w-])overflow(-[xy])?\s*:\s*([a-z]+)(?:\s+([a-z]+))?", re.I)
+# min-height/min-width:0 is a floor, not a collapse.
+COLLAPSED_BOX = re.compile(r"(?<![\w-])(?:max-)?(height|width)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
+OVERFLOW = re.compile(r"(?<![\w-])overflow(-[xy])?\s*:\s*([a-z]+)(?:\s+([a-z]+))?\s*(!\s*important)?", re.I)
 
 
 def _collapsed_and_clipped(style: str) -> bool:
-    axes = {}
-    for suffix, first, second in OVERFLOW.findall(style):
+    axes, important = {}, set()
+    for suffix, first, second, bang in OVERFLOW.findall(style):
         first, second = first.lower(), (second or first).lower()
-        if suffix:
-            axes[suffix[1].lower()] = first
-        else:
-            axes.update(x=first, y=second)
+        values = {suffix[1].lower(): first} if suffix else {"x": first, "y": second}
+        for axis, value in values.items():
+            if bang or axis not in important:  # a later value loses to an earlier !important
+                axes[axis] = value
+                if bang:
+                    important.add(axis)
     clipped = {"x", "y"} if "hidden" in axes.values() else {a for a, v in axes.items() if v == "clip"}
     collapsed = {"y" if m.lower() == "height" else "x" for m in COLLAPSED_BOX.findall(style)}
     return bool(collapsed & clipped)

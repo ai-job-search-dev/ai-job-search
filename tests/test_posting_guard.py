@@ -1403,7 +1403,8 @@ class Bypasses(GuardFixture):
                       "filter:opacity(0)", "filter: blur(1px) opacity(0%)",
                       "height:0;overflow:clip", "max-height:0;overflow-y:clip", "width:0;overflow-x:clip",
                       "height:0;overflow:visible clip", "height:0;overflow-x:hidden",
-                      "-webkit-filter:opacity(0)"):
+                      "-webkit-filter:opacity(0)", "height:0;overflow:hidden!important;overflow:visible",
+                      "height:0;overflow-y:clip !important;overflow:visible"):
             with self.subTest(style=style):
                 self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
 
@@ -1413,7 +1414,9 @@ class Bypasses(GuardFixture):
                       "max-height:200px;overflow:clip", "backdrop-filter:opacity(0)",
                       # clip, unlike hidden, leaves the other axis overflowing visibly
                       "height:0;overflow-x:clip", "width:0;overflow-y:clip", "height:0;overflow:clip visible",
-                      "height:0;text-overflow:clip"):
+                      "height:0;text-overflow:clip", "height:0;overflow:hidden;overflow:visible",
+                      # min- is a floor, not a collapse
+                      "min-height:0;overflow:hidden", "min-width:0;overflow:hidden"):
             with self.subTest(style=style):
                 code, out, err = self.run_main("--html", "--json", stdin_text=f"<p>Real.</p><div style='{style}'>Visible.</div>")
                 self.assertIn("Visible.", self.text_of(out), style)
