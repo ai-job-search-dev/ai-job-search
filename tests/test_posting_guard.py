@@ -1401,14 +1401,19 @@ class Bypasses(GuardFixture):
         # cleaned output under a clean verdict.
         for style in ("content-visibility:hidden", "content-visibility: hidden !important",
                       "filter:opacity(0)", "filter: blur(1px) opacity(0%)",
-                      "height:0;overflow:clip", "max-height:0;overflow-y:clip"):
+                      "height:0;overflow:clip", "max-height:0;overflow-y:clip", "width:0;overflow-x:clip",
+                      "height:0;overflow:visible clip", "height:0;overflow-x:hidden",
+                      "-webkit-filter:opacity(0)"):
             with self.subTest(style=style):
                 self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
 
     def test_visible_content_visibility_filter_and_clip_stay_visible(self):
         for style in ("content-visibility:auto", "content-visibility:visible", "filter:opacity(0.5)",
                       "filter:opacity(50%)", "filter:drop-shadow(0 0 2px #000)", "overflow:clip",
-                      "max-height:200px;overflow:clip", "backdrop-filter:opacity(0)"):
+                      "max-height:200px;overflow:clip", "backdrop-filter:opacity(0)",
+                      # clip, unlike hidden, leaves the other axis overflowing visibly
+                      "height:0;overflow-x:clip", "width:0;overflow-y:clip", "height:0;overflow:clip visible",
+                      "height:0;text-overflow:clip"):
             with self.subTest(style=style):
                 code, out, err = self.run_main("--html", "--json", stdin_text=f"<p>Real.</p><div style='{style}'>Visible.</div>")
                 self.assertIn("Visible.", self.text_of(out), style)
