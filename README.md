@@ -49,6 +49,8 @@ Sixty-nine tailored applications, twenty first interviews, and one signed contra
 
 *The longer version, including the full application funnel, is on [LinkedIn](https://www.linkedin.com/in/mads-lorentzen/).*
 
+*Got hired with it too? [Share your story](https://github.com/ai-job-search-dev/ai-job-search/discussions/new?category=stories), or [read how it went for others](https://github.com/ai-job-search-dev/ai-job-search/discussions/categories/stories).*
+
 <p align="center">
   <i>Did this save you a Sunday of cover-letter writing? Consider a coffee.<br>
   Did it land you the job? Maybe two.</i> ☕
