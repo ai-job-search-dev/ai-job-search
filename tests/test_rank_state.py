@@ -48,8 +48,28 @@ class RankStateCase(unittest.TestCase):
     def write_state(self, seen):
         self.state.write_text(json.dumps({"seen": seen}), encoding="utf-8")
 
+    # The tracker header /apply Step 6b writes and /outcome updates in place.
+    TRACKER_HEADER = (
+        "date,company,sector,role,role_type,channel,status,contact_person,fit_rating,"
+        "notes,cv_file,cover_letter_file,source,deadline\n"
+    )
+
+    def write_tracker(self, *rows):
+        tracker = self.tmp / "tracker.csv"
+        lines = [
+            f"{d},{company},Fintech,{role},Strategy & Operations,portal,{status},,80,,,,https://example.com/{i},\n"
+            for i, (d, company, role, status) in enumerate(rows)
+        ]
+        tracker.write_text(self.TRACKER_HEADER + "".join(lines), encoding="utf-8")
+        return tracker
+
     def run_tool(self, *args, expect=0, today=TODAY, now=None):
         clock = ["--now", now] if now else []
+        if args and args[0] == "apply" and "--tracker" not in args:
+            # apply reads job_search_tracker.csv at the repo root by default, so
+            # point it at a missing file unless the test supplies its own: a real
+            # tracker in a working copy must never leak into these tests.
+            args = (*args, "--tracker", str(self.tmp / "none.csv"))
         proc = subprocess.run(
             [sys.executable, str(TOOL), *args, "--state", str(self.state), "--today", today, *clock],
             capture_output=True,
@@ -206,21 +226,6 @@ class Candidates(RankStateCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("is not UTF-8 text - re-save it as CSV UTF-8", proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
-
-    # The tracker header /apply Step 6b writes and /outcome updates in place.
-    TRACKER_HEADER = (
-        "date,company,sector,role,role_type,channel,status,contact_person,fit_rating,"
-        "notes,cv_file,cover_letter_file,source,deadline\n"
-    )
-
-    def write_tracker(self, *rows):
-        tracker = self.tmp / "tracker.csv"
-        lines = [
-            f"{d},{company},Fintech,{role},Strategy & Operations,portal,{status},,80,,,,https://example.com/{i},\n"
-            for i, (d, company, role, status) in enumerate(rows)
-        ]
-        tracker.write_text(self.TRACKER_HEADER + "".join(lines), encoding="utf-8")
-        return tracker
 
     def test_a_rejection_flags_the_same_companys_other_roles(self):
         # /outcome recorded a rejection for one role; /scrape then found another
@@ -432,16 +437,6 @@ class Apply(RankStateCase):
         base.update(extra)
         return base
 
-    def _tracker(self, *rows):
-        """A tracker in the shape /apply Step 6b writes and /outcome updates."""
-        tracker = self.tmp / "tracker.csv"
-        header = ("date,company,sector,role,role_type,channel,status,contact_person,fit_rating,"
-                  "notes,cv_file,cover_letter_file,source,deadline\n")
-        lines = [f"{d},{company},Fintech,{role},S&O,portal,{status},,70,,,,https://example.com/{i},\n"
-                 for i, (d, company, role, status) in enumerate(rows)]
-        tracker.write_text(header + "".join(lines), encoding="utf-8")
-        return tracker
-
     def test_apply_rows_carry_prior_outcome_for_step_5(self):
         # Step 5 builds the report from apply's output alone (rank.md Step 4),
         # so rule 8's marker must arrive there, not only in Step 1's candidates.
@@ -450,7 +445,7 @@ class Apply(RankStateCase):
             "acme_far": entry(company="Acme", title="Program Manager"),
             "delta": entry(company="Delta", title="Program Manager"),
         })
-        tracker = self._tracker(("2026-08-01", "Acme A/S", "Strategy Manager", "rejected"))
+        tracker = self.write_tracker(("2026-08-01", "Acme A/S", "Strategy Manager", "rejected"))
         out = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([
             self._scored(key="acme"),
             self._scored(key="acme_far", location_verdict="FAIL"),
@@ -466,7 +461,7 @@ class Apply(RankStateCase):
 
     def test_candidates_and_apply_report_the_same_prior_outcome(self):
         self.write_state({"a": entry(company="Beta Denmark ApS", title="SOC Lead")})
-        tracker = self._tracker(
+        tracker = self.write_tracker(
             ("2026-07-01", "Beta", "SOC Analyst", "rejected"),
             ("2026-09-15", "Beta", "Security Engineer", "interview"),
         )
@@ -474,6 +469,50 @@ class Apply(RankStateCase):
         step4 = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([self._scored()]))
         self.assertEqual(step4["ranked"][0]["prior_outcome"], step1)
         self.assertEqual(step1["status"], "interview", "the latest row wins, whatever its status")
+
+    def test_unreachable_and_gave_up_rows_keep_the_marker(self):
+        # A flagged job that could not be fetched lands in "Couldn't fetch" or
+        # "Gave up, check manually", where the user applies by hand: Step 5 takes
+        # the marker from apply's output there too.
+        self.write_state({
+            "retry": entry(company="Acme", title="Operations Lead"),
+            "done": entry(company="Acme Denmark A/S", title="Program Manager", status="unreachable",
+                          fetch_attempts=2, first_unreachable="2026-09-01T09:00:00Z"),
+            "other": entry(company="Delta", title="Program Manager"),
+        })
+        tracker = self.write_tracker(("2026-08-01", "Acme A/S", "Strategy Manager", "rejected"))
+        out = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([
+            {"key": key, "status": "unreachable", "fetch_error": "403 after curl retry"}
+            for key in ("retry", "done", "other")
+        ]), today="2026-09-04", now="2026-09-04T09:00:00Z")
+        expected = {"company": "Acme A/S", "status": "rejected", "role": "Strategy Manager", "date": "2026-08-01"}
+        unreachable = {row["key"]: row for row in out["unreachable"]}
+        self.assertEqual(unreachable["retry"]["prior_outcome"], expected)
+        self.assertNotIn("prior_outcome", unreachable["other"])
+        self.assertEqual([row["key"] for row in out["gave_up"]], ["done"])
+        self.assertEqual(out["gave_up"][0]["prior_outcome"], expected)
+        self.assertNotIn("prior_outcome", self.read_state()["done"], "a report field, never persisted")
+
+    def test_an_unreadable_tracker_costs_the_markers_not_the_write_back(self):
+        # tracker_rows exits on a tracker that is not UTF-8 (a spreadsheet's plain
+        # "CSV" save). apply reads it before saving, so exiting there would lose a
+        # whole scored batch for a report-only marker.
+        self.write_state({"a": entry(company="Café Nord", title="Operations Lead")})
+        tracker = self.tmp / "tracker.csv"
+        tracker.write_bytes(
+            (self.TRACKER_HEADER + "2026-08-01,Café Nord,Fintech,Analyst,S&O,portal,rejected,,70,,,,,\n")
+            .encode("cp1252")
+        )
+        proc = subprocess.run(
+            [sys.executable, str(TOOL), "apply", "--state", str(self.state), "--today", TODAY,
+             "--tracker", str(tracker), "--results", self.results([self._scored()])],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("not UTF-8", proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertNotIn("prior_outcome", out["ranked"][0])
+        self.assertEqual(self.read_state()["a"]["status"], "ranked", "the scored batch is still written")
 
     def test_apply_persists_guard_verdict(self):
         # The scoring agent runs tools/posting_guard.py on each fetched body and
