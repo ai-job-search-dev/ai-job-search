@@ -145,7 +145,7 @@ Rows the user skipped are left untouched - no tracker write, no `outcome.md` wri
 
 Add every message ID processed this run - approved, skipped, unmatched, or filtered as noise - to `gmail_sync/state.json`'s `processed_message_ids`, and set `last_sync` to today's date. This makes re-running idempotent - the same email never produces a duplicate proposal, tracker note, or Notes entry.
 
-**With a company argument**, add only the IDs of messages matched to that company's application(s), never an unmatched one, and leave `last_sync` unchanged. Step 3's query still returns ATS and labelled mail from other employers; on this run it is unmatched only because Step 2 filtered their applications out. Storing those IDs, or moving the shared lookback date past mail this run never searched for, would hide another company's reply from the next full run.
+**With a company argument**, add only the IDs of messages matched to that company's application(s), never an unmatched one, and leave `last_sync` unchanged. A matched message that also names another open application from Step 2.3's unfiltered set stays unstored too: Step 5 compared it only with the filtered set, so it could not see that ambiguity, and the next full run has to. Step 3's query still returns ATS and labelled mail from other employers; on this run it is unmatched only because Step 2 filtered their applications out. Storing those IDs, or moving the shared lookback date past mail this run never searched for, would hide another company's reply from the next full run.
 
 ---
 

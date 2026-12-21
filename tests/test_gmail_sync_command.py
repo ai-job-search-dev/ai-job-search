@@ -65,6 +65,14 @@ class TestCompanyRunKeepsOtherCompaniesMail(unittest.TestCase):
         self.assertIn("only the IDs of messages matched to", rule)
         self.assertIn("never an unmatched one", rule)
 
+    def test_company_run_leaves_ambiguous_matches_unstored(self):
+        """A message naming Acme and another tracked company matches only
+        Acme on `/gmail-sync acme`, because Step 5 sees the filtered set.
+        Storing it would stop the next full run from flagging it."""
+        rule = " ".join(self.company_rules)
+        self.assertIn("also names another open application", rule)
+        self.assertIn("unfiltered set stays unstored", rule)
+
     def test_company_run_leaves_last_sync_alone(self):
         self.assertIn("leave `last_sync` unchanged", " ".join(self.company_rules))
 
