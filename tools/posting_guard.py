@@ -447,10 +447,28 @@ def _attrs(raw: str) -> dict:
 
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 STYLE_BLOCK = re.compile(r"^<style\b([^>]*)>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
-SIMPLE_CLASS = re.compile(r"^\.[A-Za-z_-][\w-]*$")
-IMPORTANT = re.compile(r"\s*!\s*important\s*$", re.I)
+SIMPLE_CLASS = re.compile(r"^\.(?:\\.|[A-Za-z_-])(?:\\.|[A-Za-z0-9_-])*$")
+CSS_CLASS_TOKEN = re.compile(r"\.((?:\\.|[A-Za-z0-9_-])+)")
+CSS_ID_TOKEN = re.compile(r"#((?:\\.|[A-Za-z0-9_-])+)")
+CSS_ESCAPE = re.compile(r"\\(.)")
+SELECTOR_NOISE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\[[^\]]*\]')
+IMPORTANT = re.compile(r"!\s*important$", re.I)
 ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 DOCTYPE_HTML = re.compile(r"<!doctype\s+html(?:\s|>)", re.I)
+
+# Only store declarations the hide test reads (plus background-clip for
+# gradient headings like Tailwind's `bg-clip-text text-transparent`). This
+# bounds per-class merge work and keeps utility rules like `min-width: 0` or
+# `border-width: 0` from matching COLLAPSED_BOX alongside `overflow: hidden`.
+COLLAPSED_PROPS = frozenset({"height", "max-height", "width", "max-width"})
+CLIPPED_PROPS = frozenset({"overflow", "overflow-x", "overflow-y"})
+STYLE_HIDE_PROPS = frozenset({
+    "display", "visibility", "opacity", "font-size", "transform", "scale",
+    "color", "clip", "clip-path", "left", "top", "margin-left", "margin-top",
+    "text-indent",
+})
+CLIP_TEXT_PROPS = frozenset({"background-clip", "-webkit-background-clip"})
+TRACKED_CSS_PROPS = STYLE_HIDE_PROPS | COLLAPSED_PROPS | CLIPPED_PROPS | CLIP_TEXT_PROPS
 # A box collapsed to nothing with its overflow clipped hides its content as
 # surely as display:none. Either half alone is everyday layout CSS (overflow:
 # hidden is on most cards; height:0 is a spacer), so both must be present.
@@ -499,21 +517,24 @@ def _is_quirks_mode(markup: str) -> bool:
     return True
 
 
-def _iter_css_blocks(css: str):
-    """Yield top-level (selector, body) pairs in linear time.
+def _iter_css_rules(css: str):
+    """Yield (selector, body, is_top_level) pairs in linear time.
 
     Skips CSS comments (including an unclosed `/*` running to EOF), respects
     quoted strings with backslash escapes, auto-closes a final depth-1 rule at
-    EOF per CSS Syntax Level 3, and ignores everything inside nested blocks
-    such as @media, @supports, @keyframes, @layer, or @container.
+    EOF per CSS Syntax Level 3, and skips @keyframes bodies. Non-keyframes
+    nested rules (inside @media, @supports, @layer, @container, etc.) are
+    yielded with `is_top_level=False` so potential show overrides can be noted.
     """
     n = len(css)
     i = 0
-    depth = 0
-    buf: list[str] = []
-    selector = ""
+    frames: list = []  # (selector, is_at_rule, body_buf)
+    top_buf: list[str] = []
+    keyframes_depth = 0
     while i < n:
         ch = css[i]
+        cur_buf = frames[-1][2] if frames else top_buf
+        at_container = (not frames) or frames[-1][1]
         if ch == "/" and i + 1 < n and css[i + 1] == "*":
             end = css.find("*/", i + 2)
             if end == -1:
@@ -522,48 +543,49 @@ def _iter_css_blocks(css: str):
             continue
         if ch in ('"', "'"):
             quote = ch
-            buf.append(ch)
+            cur_buf.append(ch)
             i += 1
             while i < n:
                 c = css[i]
-                buf.append(c)
+                cur_buf.append(c)
                 i += 1
                 if c == "\\" and i < n:
-                    buf.append(css[i])
+                    cur_buf.append(css[i])
                     i += 1
                 elif c == quote:
                     break
             continue
         if ch == "{":
-            if depth == 0:
-                selector = "".join(buf).strip()
-                buf.clear()
-            depth += 1
+            header = "".join(cur_buf).strip()
+            cur_buf.clear()
+            is_at = header.startswith("@")
+            if is_at and header.lower().startswith(("@keyframes", "@-webkit-keyframes")):
+                keyframes_depth += 1
+            frames.append((header, is_at, []))
         elif ch == "}":
-            if depth > 0:
-                depth -= 1
-                if depth == 0:
-                    body = "".join(buf)
-                    buf.clear()
-                    if selector and not selector.startswith("@"):
-                        yield selector, body
-                    selector = ""
-        elif ch == ";" and depth == 0:
+            if frames:
+                sel, is_at, body_buf = frames.pop()
+                if is_at:
+                    if sel.lower().startswith(("@keyframes", "@-webkit-keyframes")):
+                        keyframes_depth = max(0, keyframes_depth - 1)
+                elif sel and keyframes_depth == 0:
+                    yield sel, "".join(body_buf), not frames
+        elif ch == ";" and at_container:
             # Drop semicolon-terminated at-rules (@import, @charset, ...) so
-            # they don't prefix the following selector. Leading whitespace at
-            # depth 0 is skipped below, so buf[0] is O(1).
-            if buf and buf[0] == "@":
-                buf.clear()
-            elif buf:
-                buf.append(ch)
+            # they don't prefix the following selector. Leading whitespace in
+            # container buffers is skipped below, so cur_buf[0] is O(1).
+            if cur_buf and cur_buf[0] == "@":
+                cur_buf.clear()
+            elif cur_buf:
+                cur_buf.append(ch)
         else:
-            if depth == 0 and not buf and ch.isspace():
+            if at_container and not cur_buf and ch.isspace():
                 pass
-            elif depth <= 1:
-                buf.append(ch)
+            else:
+                cur_buf.append(ch)
         i += 1
-    if depth == 1 and selector and not selector.startswith("@"):
-        yield selector, "".join(buf)
+    if len(frames) == 1 and not frames[0][1] and frames[0][0]:
+        yield frames[0][0], "".join(frames[0][2]), True
 
 
 def _parse_declarations(body: str):
@@ -605,87 +627,211 @@ def _parse_declarations(body: str):
         i += 1
 
 
-def _extract_class_rules(style_markup: str, class_rules: dict, seq: int, quirks: bool = False) -> int:
-    """Record top-level unconditional single-class rules from a <style> block.
+def _unescape_css_ident(raw: str, quirks: bool) -> str:
+    ident = CSS_ESCAPE.sub(r"\1", raw)
+    return ident.translate(ASCII_LOWER) if quirks else ident
+
+
+def _decl_is_hiding(prop: str, val: str) -> bool:
+    decl = f"{prop}:{val}"
+    if prop in CLIPPED_PROPS:
+        return bool(CLIPPED.search(decl))
+    if prop in COLLAPSED_PROPS:
+        return bool(COLLAPSED_BOX.search(decl))
+    return bool(HIDDEN_STYLE.search(decl))
+
+
+def _waived_props_for(prop: str, val: str):
+    """Properties a non-hiding declaration could restore."""
+    if prop in ("animation", "animation-name"):
+        return None if val.lower() in ("none", "initial", "unset") else "*"
+    if prop == "all":
+        return "*"
+    if prop == "margin":
+        return ("margin-left", "margin-top")
+    if prop == "inset":
+        return ("left", "top")
+    if prop in CLIP_TEXT_PROPS:
+        return ("color",) if val.lower() == "text" else None
+    if prop in TRACKED_CSS_PROPS and not _decl_is_hiding(prop, val):
+        if prop == "overflow":
+            return CLIPPED_PROPS
+        return (prop,)
+    return None
+
+
+def _new_class_state() -> dict:
+    return {
+        "rules": {},          # cls -> {prop: (important, 0, seq, val)}
+        "direct_hiding": set(),
+        "collapsed": set(),
+        "clipped": set(),
+        "may_show": {},       # cls -> set[prop]
+        "may_show_all": set(),
+        "may_show_ids": {},   # id -> set[prop]
+        "may_show_id_all": set(),
+        "seq": 0,
+    }
+
+
+def _record_may_show(state: dict, selector_list: str, waived_props, waive_all: bool, quirks: bool) -> None:
+    if not waived_props and not waive_all:
+        return
+    # Strip quoted strings / attribute brackets so `.5` or `[data-v="1.2"]`
+    # inside selectors do not produce bogus class or id names.
+    stripped = SELECTOR_NOISE.sub(" ", selector_list)
+    for raw in CSS_CLASS_TOKEN.findall(stripped):
+        if raw[0].isdigit():
+            continue
+        cls = _unescape_css_ident(raw, quirks)
+        if waive_all:
+            state["may_show_all"].add(cls)
+        if waived_props:
+            state["may_show"].setdefault(cls, set()).update(waived_props)
+    for raw in CSS_ID_TOKEN.findall(stripped):
+        el_id = _unescape_css_ident(raw, quirks)
+        if waive_all:
+            state["may_show_id_all"].add(el_id)
+        if waived_props:
+            state["may_show_ids"].setdefault(el_id, set()).update(waived_props)
+
+
+def _extract_class_rules(style_markup: str, class_state: dict, quirks: bool = False) -> None:
+    """Record inline <style> class hide rules and potential show overrides.
 
     External linked stylesheets are out of scope (posting_guard runs offline).
-    Rules inside @media/@supports/@keyframes and compound, descendant, attribute
-    or pseudo-class selectors are skipped so conditional or state-dependent
-    styles do not hide visible text. Conditional @media overrides are also not
-    trusted to cancel a top-level hide rule (otherwise `@media print { .h {
-    display: block } }` or an unreachable viewport query would bypass the gate).
+    Only top-level unconditional single-class rules can hide an element, and
+    only tracked properties (STYLE_HIDE_PROPS, COLLAPSED_PROPS, CLIPPED_PROPS,
+    CLIP_TEXT_PROPS) are stored. Any rule inside @media/@supports/@layer/
+    @container or using a compound, descendant, attribute, tag-scoped, or
+    pseudo-class selector that sets a non-hiding value (or an animation / `all`)
+    marks its referenced classes/IDs in `may_show` so responsive and state
+    patterns (Tailwind, Bootstrap, accordions, fade-ins) stay visible.
     """
     match = STYLE_BLOCK.match(style_markup)
     if not match:
-        return seq
+        return
     media = html.unescape(_attrs(match.group(1)).get("media", "")).strip().lower()
-    if media and media not in ("all", "screen"):
-        return seq
-    for selector_list, body in _iter_css_blocks(match.group(2)):
-        classes = []
-        for raw_sel in selector_list.split(","):
-            sel = raw_sel.strip()
-            if SIMPLE_CLASS.match(sel):
-                cls = sel[1:]
-                classes.append(cls.translate(ASCII_LOWER) if quirks else cls)
-        if not classes:
-            continue
+    is_screen_block = (not media) or media in ("all", "screen")
+    rules = class_state["rules"]
+    seq = class_state["seq"]
+    for selector_list, body, is_top_level in _iter_css_rules(match.group(2)):
         decls = list(_parse_declarations(body))
         if not decls:
             continue
-        for cls in classes:
-            entry = class_rules.setdefault(cls, {})
-            for prop, val, important in decls:
-                seq += 1
-                prev = entry.get(prop)
-                cand = (important, 0, seq, val)
-                if prev is None or cand[:3] >= prev[:3]:
-                    entry[prop] = cand
-    return seq
+        waived_props: set[str] = set()
+        waive_all = False
+        tracked_decls = []
+        for prop, val, important in decls:
+            if prop in TRACKED_CSS_PROPS:
+                tracked_decls.append((prop, val, important))
+            waived = _waived_props_for(prop, val)
+            if waived == "*":
+                waive_all = True
+            elif waived:
+                waived_props.update(waived)
+
+        single_classes = []
+        other_selectors = []
+        for raw_sel in selector_list.split(","):
+            sel = raw_sel.strip()
+            if not sel:
+                continue
+            if is_screen_block and is_top_level and SIMPLE_CLASS.match(sel):
+                single_classes.append(_unescape_css_ident(sel[1:], quirks))
+            else:
+                other_selectors.append(sel)
+
+        # Conditional or non-single-class selectors never hide directly, and
+        # any non-hiding declaration they set marks their classes/IDs unsafe
+        # to hide for those properties.
+        if other_selectors:
+            _record_may_show(class_state, ",".join(other_selectors), waived_props, waive_all, quirks)
+
+        if single_classes:
+            # An animation or `all:` on a single class itself can also reveal it.
+            if waive_all:
+                class_state["may_show_all"].update(single_classes)
+            for cls in single_classes:
+                if not tracked_decls:
+                    continue
+                entry = rules.setdefault(cls, {})
+                for prop, val, important in tracked_decls:
+                    seq += 1
+                    prev = entry.get(prop)
+                    cand = (important, 0, seq, val)
+                    if prev is None or cand[:3] >= prev[:3]:
+                        entry[prop] = cand
+                for prop, (_, _, _, val) in entry.items():
+                    if prop in STYLE_HIDE_PROPS and _decl_is_hiding(prop, val):
+                        class_state["direct_hiding"].add(cls)
+                    elif prop in COLLAPSED_PROPS and _decl_is_hiding(prop, val):
+                        class_state["collapsed"].add(cls)
+                    elif prop in CLIPPED_PROPS and _decl_is_hiding(prop, val):
+                        class_state["clipped"].add(cls)
+    class_state["seq"] = seq
 
 
-def _is_hidden(raw_attrs: str, name: str = "", class_rules=None, quirks: bool = False) -> bool:
+def _is_hidden(raw_attrs: str, name: str = "", class_state=None, quirks: bool = False) -> bool:
     attrs = _attrs(raw_attrs)
     if name in CLOSED_UNLESS_OPEN and "open" not in attrs:
         return True
     if "hidden" in attrs or html.unescape(attrs.get("aria-hidden", "")).strip().lower() == "true":
         return True
     style = _style(attrs)
-    if class_rules and "class" in attrs:
-        tokens = html.unescape(attrs["class"]).split()
-        if quirks:
-            tokens = [t.translate(ASCII_LOWER) for t in tokens]
-        matched = [class_rules[c] for c in tokens if c in class_rules]
-        if matched:
-            merged: dict = {}
-            for entry in matched:
-                for prop, cand in entry.items():
-                    prev = merged.get(prop)
-                    if prev is None or cand[:3] >= prev[:3]:
-                        merged[prop] = cand
-            inline_seq = 0
-            for prop, val, important in _parse_declarations(style):
-                inline_seq += 1
-                cand = (important, 1, inline_seq, val)
-                prev = merged.get(prop)
-                if prev is None or cand[:3] >= prev[:3]:
-                    merged[prop] = cand
-            # If the inline style itself matches (for example an unclosed
-            # comment or inset() trick) and no class overrides its hiding
-            # declarations with !important, keep it hidden.
-            combined = ";".join(f"{prop}:{cand[3]}" for prop, cand in merged.items())
-            if _style_hides(combined):
-                return True
-            if style and _style_hides(style):
-                inline_props = {prop for prop, _, _ in _parse_declarations(style)}
-                if not any(
-                    prop in inline_props and cand[0]
-                    for entry in matched
-                    for prop, cand in entry.items()
-                ):
-                    return True
-            return False
-    return _style_hides(style)
+    # Run the raw inline-style check first, with no exception, so tricks like
+    # `color:\';display:none;x:'` are never masked by CSS declaration parsing.
+    if _style_hides(style):
+        return True
+    if not class_state or "class" not in attrs:
+        return False
+    tokens = html.unescape(attrs["class"]).split()
+    if quirks:
+        tokens = [t.translate(ASCII_LOWER) for t in tokens]
+    dedup = list(dict.fromkeys(tokens))
+    direct_hit = any(c in class_state["direct_hiding"] for c in dedup)
+    has_col = any(c in class_state["collapsed"] for c in dedup)
+    has_clp = any(c in class_state["clipped"] for c in dedup)
+    if not direct_hit and not (has_col and (has_clp or CLIPPED.search(style))) and not (has_clp and COLLAPSED_BOX.search(style)):
+        return False
+    el_id = html.unescape(attrs.get("id", "")).strip()
+    if quirks and el_id:
+        el_id = el_id.translate(ASCII_LOWER)
+    if any(c in class_state["may_show_all"] for c in dedup) or (el_id and el_id in class_state["may_show_id_all"]):
+        return False
+    rules = class_state["rules"]
+    merged: dict = {}
+    for cls in dedup:
+        entry = rules.get(cls)
+        if not entry:
+            continue
+        for prop, cand in entry.items():
+            prev = merged.get(prop)
+            if prev is None or cand[:3] >= prev[:3]:
+                merged[prop] = cand
+    inline_seq = 0
+    for prop, val, important in _parse_declarations(style):
+        if prop not in TRACKED_CSS_PROPS:
+            continue
+        inline_seq += 1
+        cand = (important, 1, inline_seq, val)
+        prev = merged.get(prop)
+        if prev is None or cand[:3] >= prev[:3]:
+            merged[prop] = cand
+    waived: set[str] = set()
+    for cls in dedup:
+        waived.update(class_state["may_show"].get(cls, ()))
+    if el_id:
+        waived.update(class_state["may_show_ids"].get(el_id, ()))
+    if "overflow" in waived:
+        waived.update(CLIPPED_PROPS)
+    for clip_prop in CLIP_TEXT_PROPS:
+        if clip_prop in merged and merged[clip_prop][3].lower() == "text":
+            waived.add("color")
+    for prop in waived:
+        merged.pop(prop, None)
+    combined = ";".join(f"{prop}:{cand[3]}" for prop, cand in merged.items())
+    return _style_hides(combined)
 
 
 def clean_html(markup: str):
@@ -702,14 +848,12 @@ def clean_html(markup: str):
     quirks = _is_quirks_mode(markup)
     hidden_parts = []
     hidden_blocks = []
-    class_rules: dict = {}
-    css_seq = 0
+    class_state = _new_class_state()
 
     def collect(match):
-        nonlocal css_seq
         raw_block = match.group(0)
         if match.lastindex and (match.group(1) or "").lower() == "style":
-            css_seq = _extract_class_rules(raw_block, class_rules, css_seq, quirks)
+            _extract_class_rules(raw_block, class_state, quirks)
         inner = re.sub(r"<!--|-->", " ", raw_block)
         inner = re.sub(r"<[^>]+>", " ", inner)
         hidden_parts.append(html.unescape(inner))
@@ -767,7 +911,7 @@ def clean_html(markup: str):
                 pop_to(index)
             continue  # a closer with no matching opener is ignored
         is_nav = bool(nav_at) or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
-        el_hidden = _is_hidden(raw_attrs, name, class_rules, quirks)
+        el_hidden = _is_hidden(raw_attrs, name, class_state, quirks)
         is_hidden = (hidden_at is not None) or el_hidden
         if is_hidden and not is_nav:
             for u in URL.findall(html.unescape(raw_attrs)):
