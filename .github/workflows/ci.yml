@@ -101,6 +101,20 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: uv run --locked python -m unittest discover -s tests -t . -v
 
+  python-tests-no-dev:
+    name: Python tool tests (without dev packages)
+    needs: [lint, security-guards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv run --locked --no-default-groups --extra salary python -m unittest discover -s tests -t . -v
+
   python-tests-windows:
     # Linux-green says nothing about Windows file locking, console encodings or
     # path handling, and many users run Windows: #480 and #486 passed every Linux
