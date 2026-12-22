@@ -181,7 +181,7 @@ HIDDEN_STYLE = re.compile(
     r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*(?:[^\s,;()][^,;()]*,\s*)?0+(?:\.0+)?(?![.\d])"
     r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
     r"|content-visibility\s*:\s*hidden\b"
-    r"|(?:-webkit-)?filter\s*:[^;]*\bopacity\(\s*0+(?:\.0+)?%?\s*\)"
+    r"|(?:-webkit-)?filter\s*:[^;]*\bopacity\(\s*(?:0+(?:\.0+)?%?|0*\.0\d*)\s*\)"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
     r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
@@ -451,11 +451,19 @@ CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 # A box collapsed to nothing with its overflow clipped hides its content as
 # surely as display:none. Either half alone is everyday layout CSS (overflow:
 # hidden is on most cards; height:0 is a spacer), so both must be present.
-# hidden on either axis makes the other a scroll container, so both clip;
-# overflow:clip clips only its own axis, so it must be the collapsed one.
-# min-height/min-width:0 is a floor, not a collapse.
-COLLAPSED_BOX = re.compile(r"(?<![\w-])(?:max-)?(height|width)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
-OVERFLOW = re.compile(r"(?<![\w-])overflow(-[xy])?\s*:\s*([a-z]+)(?:\s+([a-z]+))?\s*(!\s*important)?", re.I)
+# hidden, auto or scroll on either axis makes the other a scroll container
+# too, so both clip; overflow:clip clips only its own axis, so it must be the
+# collapsed one. min-height/min-width:0 is a floor, not a collapse;
+# line-height:0 gives a text-only box no height.
+COLLAPSED_BOX = re.compile(r"(?<![\w-])(?:max-)?(height|width|line-height)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
+# Only a whole declaration with valid keywords counts: the browser drops
+# `overflow:none` or `overflow:visible garbage` and keeps the earlier value.
+OVERFLOW_VALUE = r"(visible|hidden|clip|scroll|auto|overlay)"
+OVERFLOW = re.compile(
+    r"(?:^|;)\s*overflow(-[xy])?\s*:\s*" + OVERFLOW_VALUE + r"(?:\s+" + OVERFLOW_VALUE + r")?\s*(!\s*important)?\s*(?=;|$)",
+    re.I,
+)
+SCROLLS = {"hidden", "scroll", "auto", "overlay"}
 
 
 def _collapsed_and_clipped(style: str) -> bool:
@@ -468,8 +476,8 @@ def _collapsed_and_clipped(style: str) -> bool:
                 axes[axis] = value
                 if bang:
                     important.add(axis)
-    clipped = {"x", "y"} if "hidden" in axes.values() else {a for a, v in axes.items() if v == "clip"}
-    collapsed = {"y" if m.lower() == "height" else "x" for m in COLLAPSED_BOX.findall(style)}
+    clipped = {"x", "y"} if SCROLLS & set(axes.values()) else {a for a, v in axes.items() if v == "clip"}
+    collapsed = {"x" if m.lower() == "width" else "y" for m in COLLAPSED_BOX.findall(style)}
     return bool(collapsed & clipped)
 
 

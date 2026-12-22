@@ -1523,9 +1523,26 @@ class Bypasses(GuardFixture):
             with self.subTest(style=style):
                 self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
 
+    def test_overflow_the_browser_ignores_or_still_clips_keeps_the_box_hidden(self):
+        # Chromium drops each later declaration (invalid value, or not an
+        # overflow declaration at all) or still clips (auto, scroll), so the
+        # earlier overflow:hidden holds and the text is never painted.
+        for later in ("overflow:none", "overflow:bogus", "overflow:visible garbage",
+                      "overflow:visible visible visible", "overflow:visible !ie",
+                      "--x:overflow:visible", "font-family:'overflow:visible'",
+                      "overflow:auto", "overflow:scroll"):
+            with self.subTest(later=later):
+                self.assert_hidden(f'<p>Real.</p><div style="height:0;overflow:hidden;{later}">SECRET</div>', "SECRET")
+        # a zero line height leaves a text-only box 0px tall; filter:opacity
+        # takes the same numbers as the opacity rule
+        for style in ("line-height:0;overflow:hidden", "filter:opacity(.0)", "filter:opacity(0.05)"):
+            with self.subTest(style=style):
+                self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
+
     def test_visible_content_visibility_filter_and_clip_stay_visible(self):
         for style in ("content-visibility:auto", "content-visibility:visible", "filter:opacity(0.5)",
-                      "filter:opacity(50%)", "filter:drop-shadow(0 0 2px #000)", "overflow:clip",
+                      "filter:opacity(50%)", "filter:opacity(0.1)", "filter:drop-shadow(0 0 2px #000)", "overflow:clip",
+                      "line-height:0",
                       "max-height:200px;overflow:clip", "backdrop-filter:opacity(0)",
                       # clip, unlike hidden, leaves the other axis overflowing visibly
                       "height:0;overflow-x:clip", "width:0;overflow-y:clip", "height:0;overflow:clip visible",
