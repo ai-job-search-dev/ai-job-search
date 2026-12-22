@@ -14,6 +14,6 @@
 ## Failing case / reproduction (for fixes)
 
 ## Verification
-<!-- What you ran, per CONTRIBUTING: python3 tools/lint_skills.py,
-     python3 tools/check_framework_version.py, bun test / bun run typecheck
-     in touched CLIs, python3 -m unittest discover -s tests -->
+<!-- What you ran, per CONTRIBUTING: uv run tools/lint_skills.py,
+     uv run tools/check_framework_version.py, bun test / bun run typecheck
+     in touched CLIs, uv run python -m unittest discover -s tests -->

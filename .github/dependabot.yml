@@ -1,6 +1,10 @@
 version: 2
 updates:
+  # Private copies of this template inherit this file, so keep it to one PR a month.
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    groups:
+      python:
+        patterns: ["*"]

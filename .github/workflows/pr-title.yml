@@ -21,6 +21,8 @@ jobs:
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
 
       - name: Check the title with commitizen
         env:
