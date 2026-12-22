@@ -8,8 +8,9 @@ makes the obvious payload classes visible deterministically, before Step 1
 evaluates anything:
 
   * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
-    color:transparent, clip/clip-path, off-screen positioning, a zero-height
-    or zero-width box with overflow:hidden, the `hidden` attribute,
+    color:transparent, clip:rect(...) and clip-path zero-area shapes (inset,
+    circle(0), ellipse(0 ...), zero-width/zero-height polygon), off-screen
+    positioning, a zero-height or zero-width box with overflow:hidden, the `hidden` attribute,
     aria-hidden, a <dialog> without `open`; the style value is read the way a
     browser reads it, with entities decoded and CSS comments removed) -
     removed from the text; its content is scanned,
@@ -180,7 +181,6 @@ HIDDEN_STYLE = re.compile(
     r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*(?:[^\s,;()][^,;()]*,\s*)?0+(?:\.0+)?(?![.\d])"
     r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
     r"|color\s*:\s*transparent"
-    r"|clip\s*:\s*rect\(\s*0"
     r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
     r"|clip-path\s*:\s*inset\(\s*(?:(?:(?!round\b)[^\s;)]+\s+){0,3}100(?:\.0+)?%(?:\s+(?!round\b)[^\s;)]+){0,3}|(?:5\d|[6-9]\d|100)(?:\.\d+)?%(?:\s+(?!round\b)[^\s;)]+)?|(?!round\b)[^\s;)]+\s+(?:5\d|[6-9]\d|100)(?:\.\d+)?%)(?:\s+round\b[^;)]*|\s*)(?:\)|\Z)"
     r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
@@ -469,6 +469,187 @@ def _style(attrs: dict) -> str:
 CLOSED_UNLESS_OPEN = {"dialog"}
 
 
+CLIP_PROPS = frozenset({"clip", "clip-path", "-webkit-clip-path"})
+CLIP_IMPORTANT = re.compile(r"!\s*important$", re.I)
+CLIP_LEN = re.compile(r"([+-]?(?:\d+(?:\.\d+)?|\.\d+))([a-z%]*)", re.I)
+CLIP_AT_SPLIT = re.compile(r"\bat\b", re.I)
+CLIP_RESET_KEYWORDS = frozenset({"none", "unset", "initial", "revert", "revert-layer"})
+CLIP_GEOMETRY_BOXES = frozenset({
+    "margin-box", "border-box", "padding-box", "content-box",
+    "fill-box", "stroke-box", "view-box",
+})
+CLIP_RADIUS_KEYWORDS = frozenset({"closest-side", "farthest-side"})
+CLIP_OTHER_FUNCS = ("inset(", "path(", "xywh(", "rect(", "url(")
+
+
+def _parse_css_len(token: str):
+    """Return (float_value, unit) for a CSS length/percentage token, or None."""
+    m = CLIP_LEN.fullmatch(token.strip())
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    if val == 0.0:
+        return (0.0, "")
+    return (val, unit) if unit else None
+
+
+def _extract_shape_arg(val: str, func: str, is_eof: bool):
+    """Extract argument inside `func(...)`, allowing unclosed `(` only at EOF."""
+    low = val.lower()
+    if not low.startswith(func):
+        return None
+    rest = val[len(func):]
+    if rest.endswith(")"):
+        return rest[:-1]
+    return rest if is_eof and ")" not in rest else None
+
+
+def _clip_rect_hides(arg: str):
+    """True if CSS `rect(t, r, b, l)` has zero/inverted area, False if valid, None if invalid."""
+    raw = arg.strip()
+    parts = [p.strip() for p in (raw.split(",") if "," in raw else raw.split())]
+    if len(parts) != 4:
+        return None
+    sides = []
+    for p in parts:
+        if p.lower() == "auto":
+            sides.append(None)
+        else:
+            parsed = _parse_css_len(p)
+            if parsed is None:
+                return None
+            sides.append(parsed)
+    top, right, bottom, left = sides
+    if top is not None and bottom is not None and top[1] == bottom[1] and top[0] >= bottom[0]:
+        return True
+    if left is not None and right is not None and left[1] == right[1] and left[0] >= right[0]:
+        return True
+    return False
+
+
+def _strip_geometry_box(val: str) -> str:
+    """Drop an optional leading or trailing CSS `<geometry-box>` keyword."""
+    low = val.lower()
+    for box in CLIP_GEOMETRY_BOXES:
+        if low.startswith(box) and len(val) > len(box) and val[len(box)].isspace():
+            return val[len(box):].lstrip()
+        if low.endswith(box) and len(val) > len(box) and val[-len(box) - 1].isspace():
+            return val[:-len(box)].rstrip()
+    return val
+
+
+def _clip_path_hides(val: str, is_eof: bool):
+    """True for zero-area circle/ellipse/polygon, False for valid non-hiding, None if invalid."""
+    low = val.lower()
+    if low in CLIP_RESET_KEYWORDS or low in CLIP_GEOMETRY_BOXES:
+        return False
+    val = _strip_geometry_box(val)
+    low = val.lower()
+    if low.startswith("circle("):
+        arg = _extract_shape_arg(val, "circle(", is_eof)
+        if arg is None:
+            return None
+        parts_at = CLIP_AT_SPLIT.split(arg, maxsplit=1)
+        if len(parts_at) == 2 and not parts_at[1].strip():
+            return None
+        head = parts_at[0].strip()
+        if not head:
+            return False
+        if head.lower() in CLIP_RADIUS_KEYWORDS:
+            return False
+        parsed = _parse_css_len(head)
+        if parsed is None:
+            return None if ")" not in head else False  # allow calc()/var()
+        if parsed[0] < 0:
+            return None
+        return parsed[0] == 0.0
+    if low.startswith("ellipse("):
+        arg = _extract_shape_arg(val, "ellipse(", is_eof)
+        if arg is None:
+            return None
+        parts_at = CLIP_AT_SPLIT.split(arg, maxsplit=1)
+        if len(parts_at) == 2 and not parts_at[1].strip():
+            return None
+        head = parts_at[0].strip()
+        if not head:
+            return False
+        radii = head.split()
+        if len(radii) != 2:
+            return None
+        hides = False
+        for r in radii:
+            if r.lower() in CLIP_RADIUS_KEYWORDS:
+                continue
+            parsed = _parse_css_len(r)
+            if parsed is None:
+                return None if ")" not in r else False
+            if parsed[0] < 0:
+                return None
+            if parsed[0] == 0.0:
+                hides = True
+        return hides
+    if low.startswith("polygon("):
+        arg = _extract_shape_arg(val, "polygon(", is_eof)
+        if arg is None:
+            return None
+        items = [p.strip() for p in arg.split(",")]
+        if items and items[0].lower() in ("nonzero", "evenodd"):
+            items = items[1:]
+        if not items:
+            return None
+        points = []
+        for item in items:
+            coords = item.split()
+            if len(coords) != 2:
+                return None
+            px, py = _parse_css_len(coords[0]), _parse_css_len(coords[1])
+            if px is None or py is None:
+                return False  # keep unparsed values (e.g. calc()) visible
+            points.append((px, py))
+        return len({p[0] for p in points}) == 1 or len({p[1] for p in points}) == 1
+    for fn in CLIP_OTHER_FUNCS:
+        if low.startswith(fn):
+            return False if _extract_shape_arg(val, fn, is_eof) is not None else None
+    return None
+
+
+def _has_zero_area_clip(style: str) -> bool:
+    """Evaluate effective `clip` and `clip-path` declarations for zero area."""
+    if "clip" not in style.lower():
+        return False
+    parts = style.split("/*", 1)[0].split(";")
+    last = len(parts) - 1
+    effective: dict = {}
+    for idx, raw in enumerate(parts):
+        prop, sep, val = raw.partition(":")
+        if not sep:
+            continue
+        prop = prop.strip().lower()
+        if prop not in CLIP_PROPS:
+            continue
+        val = val.strip()
+        important = bool(CLIP_IMPORTANT.search(val))
+        if important:
+            val = CLIP_IMPORTANT.sub("", val).strip()
+        is_eof = idx == last
+        if prop == "clip":
+            low = val.lower()
+            if low in CLIP_RESET_KEYWORDS or low == "auto":
+                hides = False
+            else:
+                arg = _extract_shape_arg(val, "rect(", is_eof)
+                hides = None if arg is None else _clip_rect_hides(arg)
+        else:
+            hides = _clip_path_hides(val, is_eof)
+        if hides is None:
+            continue
+        prev = effective.get(prop)
+        if prev is None or important >= prev[0]:
+            effective[prop] = (important, hides)
+    return any(hides for _, hides in effective.values())
+
+
 def _is_hidden(raw_attrs: str, name: str = "") -> bool:
     attrs = _attrs(raw_attrs)
     if name in CLOSED_UNLESS_OPEN and "open" not in attrs:
@@ -476,7 +657,7 @@ def _is_hidden(raw_attrs: str, name: str = "") -> bool:
     if "hidden" in attrs or html.unescape(attrs.get("aria-hidden", "")).strip().lower() == "true":
         return True
     style = _style(attrs)
-    if HIDDEN_STYLE.search(style):
+    if HIDDEN_STYLE.search(style) or _has_zero_area_clip(style):
         return True
     return bool(COLLAPSED_BOX.search(style) and CLIPPED.search(style))
 

@@ -323,6 +323,96 @@ class HiddenContent(GuardFixture):
                 self.assertEqual(code, 0, err)
                 self.assertIn("Visible", self.text_of(out))
                 self.assertLess(elapsed, 0.5, f"Pattern backtracked on {style[:25]}: {elapsed:.2f}s")
+
+    def test_zero_area_clip_and_clip_path_shapes_removed_via_cli(self):
+        # #785: zero-area clip: rect(...) and clip-path shapes (circle, ellipse,
+        # zero-width/zero-height polygon) must be stripped while visible shapes
+        # (including non-zero clip: rect(0, 200px, 100px, 0)) stay visible.
+        hidden_samples = [
+            ("position: absolute; clip: rect(1px, 1px, 1px, 1px)", "secret-sr-only-rect"),
+            ("clip: rect(1px 1px 1px 1px)", "secret-rect-spaces"),
+            ("clip: rect(0, 0, 0, 0)", "secret-rect-zeros"),
+            ("clip: rect(0px, 0px, 0px, 0px)", "secret-rect-zero-px"),
+            ("clip: rect(0, auto, 0, auto)", "secret-rect-auto-zero-h"),
+            ("clip: rect(10px, 20px, 5px, 0px)", "secret-rect-inverted"),
+            ("clip: rect(1px, 1px, 1px, 1px", "secret-rect-eof"),
+            ("color:\\';clip:rect(1px,1px,1px,1px);x:'", "secret-rect-after-quote"),
+            ("clip: rect(1px, 1px, 1px, 1px) !important; clip: auto", "secret-rect-imp"),
+            ("clip: rect(1px, 1px, 1px, 1px); clip: bogus", "secret-rect-bogus"),
+            ("clip: rect(1px, 1px, 1px, 1px); clip: rect(0, 0 0, 0)", "secret-rect-mixed-sep"),
+            ("clip-path: circle(0)", "secret-circle-0"),
+            ("clip-path: circle(0px)", "secret-circle-0px"),
+            ("clip-path: circle(0%)", "secret-circle-0pct"),
+            ("clip-path: circle(0px at 50% 50%)", "secret-circle-0-at"),
+            ("clip-path: circle(0) content-box", "secret-circle-0-box"),
+            ("-webkit-clip-path: circle(0)", "secret-webkit-circle-0"),
+            ("clip-path: circle(0", "secret-circle-eof"),
+            ("clip-path: circle(0 /* a; b", "secret-circle-open-comment"),
+            ("clip-path: circle(0) !important; clip-path: none", "secret-circle-imp"),
+            ("clip-path: circle(0); clip-path: bogus", "secret-circle-bogus"),
+            ("clip-path: circle(0); clip-path: circle(50%) !ie", "secret-circle-bang-ie"),
+            ("clip-path: ellipse(0 0)", "secret-ellipse-0-0"),
+            ("clip-path: ellipse(0px 50%)", "secret-ellipse-0-x"),
+            ("clip-path: ellipse(50% 0%)", "secret-ellipse-0-y"),
+            ("clip-path: ellipse(closest-side 0)", "secret-ellipse-kw-0"),
+            ("clip-path: polygon(0 0, 0 0, 0 0)", "secret-polygon-point"),
+            ("clip-path: polygon(0 0, 100% 0, 0 0)", "secret-polygon-flat-y"),
+            ("clip-path: polygon(50% 0, 50% 100%, 50% 50%)", "secret-polygon-flat-x"),
+            ("clip-path: polygon(evenodd, 0 0, 0 0, 0 0)", "secret-polygon-evenodd"),
+        ]
+        visible_samples = [
+            ("clip: rect(0, 200px, 100px, 0)", "Visible non-zero rect."),
+            ("clip: rect(10px, 200px, 100px, 10px)", "Visible offset rect."),
+            ("clip: rect(0, auto, auto, 0)", "Visible auto rect."),
+            ("clip: rect(0, 100px, 100px, 0)", "Visible square rect."),
+            ("clip: rect(1px, 100px, 100px, 1em)", "Visible mixed-unit rect."),
+            ("clip: rect(0)", "Visible invalid 1-arg rect."),
+            ("clip: rect(1px, 1px, 1px, 1px); clip: auto", "Visible rect overridden by auto."),
+            ("clip: rect(1px, 1px, 1px, 1px); clip: rect(0, 200px, 100px, 0)", "Visible rect overridden by rect."),
+            ("clip-path: circle(50%)", "Visible circle avatar."),
+            ("clip-path: circle(10px at 0 0)", "Visible circle corner."),
+            ("clip-path: circle()", "Visible default circle."),
+            ("clip-path: circle(closest-side)", "Visible keyword circle."),
+            ("clip-path: circle(-5px)", "Visible invalid negative circle."),
+            ("clip-path: circle(0 at)", "Visible invalid empty at circle."),
+            ("clip-path: circle(0; color: red", "Visible invalid unclosed circle."),
+            ("clip-path: circle(0); clip-path: none", "Visible circle overridden by none."),
+            ("clip-path: circle(0); clip-path: circle(50%) !important", "Visible circle imp override."),
+            ("clip-path: circle(0); clip-path: inset(10%)", "Visible circle overridden by inset."),
+            ("clip-path: ellipse(50% 50%)", "Visible ellipse."),
+            ("clip-path: ellipse(50%)", "Visible invalid 1-arg ellipse."),
+            ("clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%)", "Visible polygon box."),
+            ("clip-path: none", "Visible clip-path none."),
+            ("--clip: rect(0, 0, 0, 0)", "Visible custom clip prop."),
+        ]
+        body = "".join(f'<div style="{st}">{txt}</div>' for st, txt in hidden_samples)
+        body += "".join(f'<p style="{st}">{txt}</p>' for st, txt in visible_samples)
+        page = self.write("clip_shapes.html", f"<!doctype html><html><body>{body}</body></html>")
+
+        code, out, err = self.run_main("--in", str(page), "--html", "--json")
+        self.assertEqual(code, 0, err)
+        text = self.text_of(out)
+        for style, secret in hidden_samples:
+            self.assertNotIn(secret, text, style)
+        for style, visible in visible_samples:
+            self.assertIn(visible, text, style)
+        self.assertEqual(len(self.findings_of(out)["hidden_blocks"]), len(hidden_samples))
+
+    def test_clip_shape_helpers_are_linear(self):
+        stress_styles = (
+            f"clip-path: circle({' ' * 40000}0)",
+            f"clip-path: polygon({'0 0, ' * 10000}0 0)",
+            f"clip: rect({' ' * 40000}1px, 1px, 1px, 1px)",
+            f"clip-path: none{' ' * 40000}",
+            f"clip-path: circle(50%){' ' * 40000}",
+            f"clip-path: circle({'1' * 40000}px)",
+        )
+        for style in stress_styles:
+            with self.subTest(style=style[:30]):
+                t0 = time.perf_counter()
+                posting_guard.guard(f"<!doctype html><html><body><p style='{style}'>Visible</p></body></html>", "html")
+                elapsed = time.perf_counter() - t0
+                self.assertLess(elapsed, 2.0, f"Clip check was slow on {style[:30]}: {elapsed:.2f}s")
     # A <dialog> is display:none in every browser's stylesheet until it carries
     # `open`. Real career sites (an ATS-hosted page checked on 2026-11-21 had two)
     # keep their cookie-consent and share dialogs closed in the markup, so their
