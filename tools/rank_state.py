@@ -151,15 +151,24 @@ def norm(text) -> str:
     )
 
 
-def tracker_rows(path: Path) -> list[dict]:
-    """Every tracker row, or none when there is no tracker yet."""
+def read_tracker_rows(path: Path) -> list[dict]:
+    """Every tracker row, or none when there is no tracker yet.
+
+    Raises UnicodeDecodeError on a tracker that is not UTF-8, so each caller
+    decides whether that stops it (tracker_rows) or only costs a marker (apply).
+    """
     if not path.is_file():
         return []
     import csv
 
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def tracker_rows(path: Path) -> list[dict]:
+    """Every tracker row, or none when there is no tracker yet."""
     try:
-        with path.open(encoding="utf-8-sig", newline="") as fh:
-            return list(csv.DictReader(fh))
+        return read_tracker_rows(path)
     except UnicodeDecodeError:
         # A spreadsheet's plain "CSV" save writes the ANSI code page (cp1252 on
         # most Western installs), so any accented company name stops decoding.
@@ -449,6 +458,29 @@ def cmd_apply(args) -> int:
     if not isinstance(results, list):
         sys.exit("results file must be a JSON array of scoring objects")
 
+    # Step 5 builds the report from this output alone, so rule 8's marker has to
+    # arrive here too: the same lookup candidates ran in Step 1, read again
+    # rather than carried across the scoring phase in the model's context.
+    # The marker is report-only, so an unreadable tracker costs the markers,
+    # never the write-back of the scored batch. The read stays before the save:
+    # exiting after it would make a re-run count unreachable attempts twice.
+    try:
+        prior_by_company = latest_by_company(read_tracker_rows(args.tracker))
+    except UnicodeDecodeError:
+        prior_by_company = {}
+        print(
+            f"warning: {args.tracker} is not UTF-8 text - prior_outcome markers skipped;"
+            " re-save it as CSV UTF-8",
+            file=sys.stderr,
+        )
+
+    def with_prior(row: dict, entry: dict) -> dict:
+        """Attach rule 8's marker on a match only, as candidates does."""
+        prior = prior_by_company.get(company_key(entry.get("company")))
+        if prior:
+            row["prior_outcome"] = prior
+        return row
+
     rows, expired, unreachable, gave_up, errors = [], [], [], [], []
     for result in results:
         if not isinstance(result, dict):
@@ -502,6 +534,9 @@ def cmd_apply(args) -> int:
                 "fetch_attempts": attempts,
                 "last_fetch_error": entry.get("last_fetch_error"),
             }
+            # "Gave up, check manually" is where the user applies by hand, so the
+            # marker travels with these rows too.
+            with_prior(row, entry)
             if attempts >= UNREACHABLE_MAX_ATTEMPTS and now - first >= UNREACHABLE_MIN_SPAN:
                 # The retry fields stay on the entry as its history; `--all`
                 # can still revive it, like any other expired entry.
@@ -595,27 +630,27 @@ def cmd_apply(args) -> int:
         else:
             entry.pop("guard", None)
 
-        rows.append(
-            {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "location": entry.get("location"),
-                "url": entry.get("url"),
-                "score": score,
-                "verdict": entry["rank_verdict"],
-                "location_verdict": entry["location_verdict"],
-                "language_gate": entry["language_gate"],
-                "language_note": entry.get("language_note"),
-                "deadline": entry.get("deadline"),
-                "posted_date": entry.get("posted_date"),
-                "employment_type": entry.get("employment_type"),
-                "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
-                "strengths": entry.get("strengths", []),
-                "gaps": entry.get("gaps", []),
-                "guard": entry.get("guard"),
-            }
-        )
+        row = {
+            "key": key,
+            "title": entry.get("title"),
+            "company": entry.get("company"),
+            "location": entry.get("location"),
+            "url": entry.get("url"),
+            "score": score,
+            "verdict": entry["rank_verdict"],
+            "location_verdict": entry["location_verdict"],
+            "language_gate": entry["language_gate"],
+            "language_note": entry.get("language_note"),
+            "deadline": entry.get("deadline"),
+            "posted_date": entry.get("posted_date"),
+            "employment_type": entry.get("employment_type"),
+            "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
+            "strengths": entry.get("strengths", []),
+            "gaps": entry.get("gaps", []),
+            "guard": entry.get("guard"),
+        }
+        # Only on a match, as in candidates, so every other row is unchanged.
+        rows.append(with_prior(row, entry))
 
     if not args.dry_run:
         save_state(args.state, doc)
@@ -682,6 +717,7 @@ def main() -> int:
 
     app = sub.add_parser("apply", parents=[common], help="write scoring results back and print the ranking")
     app.add_argument("--results", required=True, help="JSON array from the scoring agents")
+    app.add_argument("--tracker", type=Path, default=TRACKER)
     app.add_argument("--dry-run", action="store_true")
     app.set_defaults(func=cmd_apply)
 
