@@ -46,6 +46,7 @@ jobs:
   lint:
     name: Lint skills, commands, settings
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -63,6 +64,7 @@ jobs:
   security-guards:
     name: Security guards (permissions, gitignore, manifests)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -75,6 +77,7 @@ jobs:
   actions-lock:
     name: Actions lockfile
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -85,6 +88,7 @@ jobs:
     name: Python tool tests (Python ${{ matrix.python-version }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -109,6 +113,7 @@ jobs:
     name: Python tool tests (Windows, Python 3.14)
     needs: [lint, security-guards]
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -132,6 +137,7 @@ jobs:
     # Settings -> Advanced Security activates the real check on any repo.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -165,6 +171,7 @@ jobs:
     name: Compile example CV and cover letter (${{ matrix.leg.name }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -204,6 +211,7 @@ jobs:
     # so the matrix is empty there and cli-checks is skipped.
     name: Discover portal CLIs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tools: ${{ steps.list.outputs.tools }}
     steps:
@@ -212,6 +220,7 @@ jobs:
           persist-credentials: false
       - id: list
         run: |
+          set -o pipefail
           tools='[]'
           if [ -d .agents/skills ]; then
             tools=$(find .agents/skills -mindepth 3 -maxdepth 3 -path '*/cli/package.json' \
@@ -225,6 +234,7 @@ jobs:
     needs: [discover-clis, lint, security-guards]
     if: needs.discover-clis.outputs.tools != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -244,7 +254,7 @@ jobs:
         env:
           TOOL: ${{ matrix.tool }}
         run: |
-          if find tests -type f -name '*.test.ts' | grep -q .; then
+          if [ -n "$(find tests -type f -name '*.test.ts' -print -quit)" ]; then
             bun test
           else
             echo "No Bun tests found for $TOOL; skipping"
@@ -258,6 +268,7 @@ jobs:
     needs: [discover-clis, cli-checks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - env:
           DISCOVER: ${{ needs.discover-clis.result }}
@@ -271,6 +282,7 @@ jobs:
     name: Placeholder integrity (upstream template only)
     if: github.repository == 'ai-job-search-dev/ai-job-search'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
