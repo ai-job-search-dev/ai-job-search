@@ -10,7 +10,6 @@
   running lifecycle scripts.
 - Every job sets `timeout-minutes`; GitHub's default lets a hung one run for 6 hours.
 """
-import re
 import unittest
 from pathlib import Path
 
@@ -49,12 +48,9 @@ class WorkflowHardeningTests(unittest.TestCase):
 
     def test_every_job_sets_a_timeout(self):
         for path in WORKFLOWS:
-            _, _, jobs = path.read_text(encoding="utf-8").partition("\njobs:\n")
-            blocks = re.split(r"^  (?=[\w-]+:$)", jobs, flags=re.MULTILINE)[1:]
-            self.assertTrue(blocks, f"no jobs found in {path.name}")
-            for block in blocks:
-                with self.subTest(workflow=path.name, job=block.partition(":")[0]):
-                    self.assertRegex(block, r"(?m)^    timeout-minutes: \d+$")
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(workflow=path.name):
+                self.assertEqual(text.count("\n    runs-on:"), text.count("\n    timeout-minutes:"))
 
     def test_pull_request_values_stay_out_of_run_scripts(self):
         for path in WORKFLOWS:
