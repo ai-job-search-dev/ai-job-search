@@ -7,11 +7,13 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/dependency-review-action@v5.0.1'
         - 'actions/setup-python@v7.1.0'
+        - 'astral-sh/setup-uv@v10.4.2'
         - 'docker/build-push-action@v7.4.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'github/gh-actions-lock@verify/v0.5.1'
         - 'oven-sh/setup-bun@v2.2.0'
     '.github/workflows/pr-title.yml':
+        - 'actions/checkout@v7.0.1'
         - 'astral-sh/setup-uv@v10.4.2'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
