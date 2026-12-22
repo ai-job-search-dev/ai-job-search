@@ -51,14 +51,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
-      - run: pip install pyyaml
-      - run: python tools/lint_skills.py
+      - run: uv run --locked tools/lint_skills.py
       - name: Framework version guard (upstream template only)
         if: github.repository == 'ai-job-search-dev/ai-job-search'
-        run: python tools/check_framework_version.py
+        run: uv run --locked tools/check_framework_version.py
 
   security-guards:
     name: Security guards (permissions, gitignore, manifests)
@@ -93,12 +92,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install Excel integration test dependency
-        run: python -m pip install openpyxl==3.1.5
-      - run: python -m unittest discover -s tests -t . -v
+      - run: uv run --locked python -m unittest discover -s tests -t . -v
 
   python-tests-windows:
     # Linux-green says nothing about Windows file locking, console encodings or
@@ -113,14 +110,12 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.14"
-      - name: Install Excel integration test dependency
-        run: python -m pip install openpyxl==3.1.5
       - name: Run the suite under Git Bash
         shell: bash
-        run: python -m unittest discover -s tests -t . -v
+        run: uv run --locked python -m unittest discover -s tests -t . -v
 
   dependency-review:
     name: Dependency review
@@ -234,6 +229,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: .bun-version
       - run: bun install --ignore-scripts
         working-directory: .agents/skills/${{ matrix.tool }}/cli
       - run: bun run typecheck
