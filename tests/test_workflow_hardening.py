@@ -8,7 +8,9 @@
   from directory names, and the PR title, which `pr-title` checks.
 - The portal CLI matrix waits for the security guard and installs without
   running lifecycle scripts.
+- Every job sets `timeout-minutes`; GitHub's default lets a hung one run for 6 hours.
 """
+import re
 import unittest
 from pathlib import Path
 
@@ -44,6 +46,15 @@ class WorkflowHardeningTests(unittest.TestCase):
                     block.append(following.strip())
                 with self.subTest(workflow=path.name, line=i + 1):
                     self.assertIn("persist-credentials: false", block)
+
+    def test_every_job_sets_a_timeout(self):
+        for path in WORKFLOWS:
+            _, _, jobs = path.read_text(encoding="utf-8").partition("\njobs:\n")
+            blocks = re.split(r"^  (?=[\w-]+:$)", jobs, flags=re.MULTILINE)[1:]
+            self.assertTrue(blocks, f"no jobs found in {path.name}")
+            for block in blocks:
+                with self.subTest(workflow=path.name, job=block.partition(":")[0]):
+                    self.assertRegex(block, r"(?m)^    timeout-minutes: \d+$")
 
     def test_pull_request_values_stay_out_of_run_scripts(self):
         for path in WORKFLOWS:
