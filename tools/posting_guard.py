@@ -494,6 +494,10 @@ CSS_COLOR = re.compile(
     re.I,
 )
 LOW_CONTRAST = 1.25
+# A stylesheet or the browser's own defaults may paint these, so they do not
+# take the inline colours above them: what they do not set inline is unknown.
+OWN_PAINT_TAGS = {"a", "mark", "button", "input", "select", "textarea", "option"}
+OWN_PAINT_ATTRS = ("class", "id", "bgcolor")
 
 
 def _paint(style: str, prop: str):
@@ -510,7 +514,8 @@ def _paint(style: str, prop: str):
         val = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip()
         if sep and (name == prop or (prop == "background-color" and name == "background")):
             value = val
-            image = None  # the shorthand resets the image layer; one in it fails CSS_COLOR below
+            if name == "background":
+                image = None  # only the shorthand resets the image layer; one in it fails CSS_COLOR below
         elif sep and prop == "background-color" and name == "background-image":
             image = val.lower()
     if image not in (None, "", "none", "initial", "unset"):
@@ -575,8 +580,11 @@ def clean_html(markup: str):
 
     def emit(text):
         if hidden_at is None and not (paint and paint[-1][2]):
-            if hidden_buf and text.strip():
-                flush_hidden()  # a faint run ended
+            if hidden_buf and text:
+                if text.strip() or "\n" in text:
+                    flush_hidden()  # a faint run ended at visible text or a block boundary
+                else:
+                    hidden_buf.append(text)  # a space between faint runs keeps their words apart
             visible.append(text)
         else:
             hidden_buf.append(text)
@@ -632,9 +640,13 @@ def clean_html(markup: str):
             pop_to(len(stack) - 1)
         stack.append(name)
         idx = len(stack) - 1
-        style = _style(_attrs(raw_attrs))
+        attrs = _attrs(raw_attrs)
+        style = _style(attrs)
         own = (_paint(style, "color"), _paint(style, "background-color"))
-        fg, bg = (o or inherited for o, inherited in zip(own, paint[-1][:2] if paint else (None, None)))
+        above = paint[-1][:2] if paint else (None, None)
+        if name in OWN_PAINT_TAGS or any(a in attrs for a in OWN_PAINT_ATTRS):
+            above = ("unknown", "unknown")
+        fg, bg = (o or inherited for o, inherited in zip(own, above))
         if bg == "currentcolor":
             bg = fg
         # Faint is decided per text run, not per subtree: a child that sets
@@ -646,6 +658,8 @@ def clean_html(markup: str):
         if hidden_at is None and faint and not is_hidden and not is_nav:
             hidden_parts.extend(URL.findall(html.unescape(raw_attrs)))
         if hidden_at is None and _is_hidden(raw_attrs, name):
+            if hidden_buf:
+                flush_hidden()  # a faint run before it is its own block
             hidden_at = idx
     emit(markup[pos:])
     flush_hidden()
