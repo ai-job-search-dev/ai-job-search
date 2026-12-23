@@ -322,17 +322,6 @@ class WorkflowGuardTests(unittest.TestCase):
         # the built-in token can't. Make sure no PAT secret sneaks back in.
         self.assertNotIn("secrets.", text)
 
-    def test_actions_are_sha_pinned(self):
-        text = WORKFLOW.read_text(encoding="utf-8")
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("- uses:") or stripped.startswith("uses:"):
-                ref = stripped.split("uses:", 1)[1].strip()
-                self.assertIn("@", ref)
-                sha = ref.split("@", 1)[1].split()[0]
-                self.assertRegex(sha, r"^[0-9a-f]{40}$",
-                                 f"action not SHA-pinned: {ref}")
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -493,7 +493,7 @@ class HtmlReportScriptTests(unittest.TestCase):
 
 @unittest.skipUnless(
     _HAVE_YAML,
-    "PyYAML not installed (the CI Python-test job omits it; the lint job runs lint_skills.py directly)",
+    "PyYAML not installed (it is in the dev group: uv run)",
 )
 class HtmlReportLintIntegrationTests(unittest.TestCase):
     """lint_skills.py must pass after the command is added."""

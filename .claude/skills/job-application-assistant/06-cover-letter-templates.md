@@ -1,5 +1,5 @@
 ---
-framework_version: 1.0.5
+framework_version: 1.0.6
 ---
 
 # Cover Letter Templates and Tailoring Guide
@@ -128,7 +128,7 @@ The font wrapper is mandatory — if you just move `\begin{itemize}` outside `\l
 ### Salutation
 - If you know the hiring manager's name: "Dear [First Last],"
 - If you know the team: "Dear [Company] hiring team,"
-- Generic: "Dear [Company]," (avoid "To whom it may concern")
+- Generic: "Dear Hiring Manager," (or the equivalent in the posting's language; avoid "To whom it may concern")
 
 ### Length - Hard 1-Page Limit
 - Target: 1 page including signature block

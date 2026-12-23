@@ -49,6 +49,8 @@ Sixty-nine tailored applications, twenty first interviews, and one signed contra
 
 *The longer version, including the full application funnel, is on [LinkedIn](https://www.linkedin.com/in/mads-lorentzen/).*
 
+*Got hired with it too? Run `/story`, or [share your story](https://github.com/ai-job-search-dev/ai-job-search/discussions/new?category=stories) directly, now or whenever suits you. [Read how it went for others](https://github.com/ai-job-search-dev/ai-job-search/discussions/categories/stories).*
+
 <p align="center">
   <i>Did this save you a Sunday of cover-letter writing? Consider a coffee.<br>
   Did it land you the job? Maybe two.</i> ☕
@@ -175,7 +177,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 
 ## Commands
 
-`/setup`, `/scrape`, and `/apply` form the core workflow. Ten more commands extend it once your profile is in place.
+`/setup`, `/scrape`, and `/apply` form the core workflow. Twelve more commands extend it once your profile is in place.
 
 | Command | What it does |
 |---|---|
@@ -188,6 +190,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 | `/gmail-sync` | Proposes application status updates from your Gmail |
 | `/notion-sync` | Publishes a read-only view of your pipeline to Notion |
 | `/html-report` | Generates an offline dashboard of your applications |
+| `/story` | Helps you write up how your search went, with optional name-free totals |
 | `/expand` | Adds competencies found in your public profiles and course syllabi |
 | `/upskill` | Maps your skill gaps and builds a learning plan |
 | `/add-template` | Registers your own CV or cover letter template |
@@ -205,6 +208,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 - **`/expand`** enriches your profile by scanning public sources you've already linked in it (GitHub repos, portfolio site, Kaggle, Google Scholar) and looking up syllabi for named courses and certifications. Discovered competencies are added to your profile with a source tag. Useful right after `/setup` to surface skills that documents alone don't make explicit.
 - **`/upskill`** analyzes the gap between your profile, your tracked job postings, and your ranked-but-untracked postings (`/rank`'s recorded gaps in `job_scraper/seen_jobs.json`) — or a single posting via `/upskill <URL>`. Produces a prioritized heatmap of skill gaps and a learning plan with web-searched study resources and time estimates. Useful for career planning between applications.
 - **`/html-report`** runs `tools/html_report.py` to generate a self-contained HTML dashboard from `job_search_tracker.csv` and the application archives: a KPI strip, funnel, status, applications-over-time, stage, sector and channel charts (inline SVG and CSS), a follow-up table and a sortable, filterable applications table, with system fonts and light and dark themes. Opens directly in a browser, fully offline. Re-run it any time after `/apply` or `/outcome` adds new entries.
+- **`/story`** helps you write up how your search went and share it in the Stories discussion. It drafts the post with you, and can add optional totals (postings scanned, applications, interviews, offers) counted by `tools/story_stats.py` from your own tracker without any company names. It never posts anything itself: you review the draft and choose whether to share it, or email it instead.
 - **`/add-template`** registers your own CV or cover letter template (LaTeX, Typst, or another toolchain) in place of the stock ones. It captures the template's instructions (source extension, compile command, fonts, style rules, page limit), runs a mandatory test compile, and wires the template into `/apply`. See [Custom templates](#custom-templates) below.
 - **`/add-portal`** generates a job-portal search skill for a job board in your market. It investigates the portal (search URL pattern, result structure, access rules), scaffolds the CLI skill from the same structure as the community portals, and test-runs a live query before registering. See [Job search tools](#job-search-tools) below.
 
@@ -341,7 +345,7 @@ To wipe your profile data and start fresh:
 
 ### Staying up to date
 
-Upstream moves fast. Rather than pulling raw `master` and hoping, update your fork to a tagged [release](../../releases) - a weekly checkpoint that passed CI, with its changes listed on the release page. `python3 tools/check_upstream_updates.py` previews exactly which of your personalized files an update touches before you merge, and `python3 tools/upstream_triage.py` sorts the commits you're behind into "worth reviewing" vs "probably skip" (a weekly workflow can post this to a rolling issue). Full walkthrough in [SETUP.md, section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork).
+Upstream moves fast. Rather than pulling raw `master` and hoping, update your fork to a tagged [release](https://github.com/ai-job-search-dev/ai-job-search/releases) - a weekly checkpoint that passed CI, with its changes listed on the release page. `python3 tools/check_upstream_updates.py` previews exactly which of your personalized files an update touches before you merge, and `python3 tools/upstream_triage.py` sorts the commits you're behind into "worth reviewing" vs "probably skip" (a weekly workflow can post this to a rolling issue). Full walkthrough in [SETUP.md, section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork).
 
 ## Tips for better results
 
@@ -383,6 +387,7 @@ ai-job-search/
 │   │   ├── interview.md               # /interview stage-specific prep pack + mock interview
 │   │   ├── html-report.md             # /html-report generate application tracker dashboard
 │   │   ├── notion-sync.md             # /notion-sync one-way pipeline view in a Notion database
+│   │   ├── story.md                   # /story help write up how your search went (optional name-free totals)
 │   │   └── reset.md                   # /reset wipe profile data or documents folder
 │   ├── skills/
 │   │   ├── job-application-assistant/  # Core application skill
@@ -432,6 +437,7 @@ ai-job-search/
 │   ├── robots_check.py                # Gate the browser-header retry against robots.txt
 │   ├── scrape_state.py                # /scrape state: candidates, store, history over seen_jobs.json
 │   ├── security_guards.py             # CI guards: permission allow/ask/deny, skill grants, gitignore, manifests
+│   ├── story_stats.py                 # /story name-free totals from your tracker and scrape history
 │   ├── upstream_triage.py             # Sort upstream commits into worth-reviewing vs probably-skip
 │   ├── verify_layout.py               # Measure a compiled PDF's page layout (holes, orphans, footer collisions)
 │   ├── verify_pdf.py                  # Verify a compiled PDF's page count and extractable text
