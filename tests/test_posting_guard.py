@@ -1523,19 +1523,21 @@ class Bypasses(GuardFixture):
             with self.subTest(style=style):
                 self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
 
-    def test_overflow_the_browser_ignores_or_still_clips_keeps_the_box_hidden(self):
-        # Chromium drops each later declaration (invalid value, or not an
-        # overflow declaration at all) or still clips (auto, scroll), so the
-        # earlier overflow:hidden holds and the text is never painted.
+    def test_overflow_hidden_holds_whatever_follows_it(self):
+        # Chromium paints nothing in any of these: it drops the later
+        # declaration, reads it as part of a string, or still clips.
         for later in ("overflow:none", "overflow:bogus", "overflow:visible garbage",
                       "overflow:visible visible visible", "overflow:visible !ie",
                       "--x:overflow:visible", "font-family:'overflow:visible'",
-                      "overflow:auto", "overflow:scroll"):
+                      "overflow:auto", "overflow:scroll",
+                      "font-family:'a;overflow:visible;b'", "overflow:&nbsp;visible"):
             with self.subTest(later=later):
                 self.assert_hidden(f'<p>Real.</p><div style="height:0;overflow:hidden;{later}">SECRET</div>', "SECRET")
-        # a zero line height leaves a text-only box 0px tall; filter:opacity
+        # an unclosed comment runs to the end of the style; a zero line
+        # height leaves a text-only box 0px tall; filter:opacity
         # takes the same numbers as the opacity rule
-        for style in ("line-height:0;overflow:hidden", "filter:opacity(.0)", "filter:opacity(0.05)"):
+        for style in ("height:0;overflow:hidden/*", "line-height:0;overflow:hidden",
+                      "filter:opacity(.0)", "filter:opacity(0.05)"):
             with self.subTest(style=style):
                 self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
 
@@ -1546,7 +1548,9 @@ class Bypasses(GuardFixture):
                       "max-height:200px;overflow:clip", "backdrop-filter:opacity(0)",
                       # clip, unlike hidden, leaves the other axis overflowing visibly
                       "height:0;overflow-x:clip", "width:0;overflow-y:clip", "height:0;overflow:clip visible",
-                      "height:0;text-overflow:clip", "height:0;overflow:hidden;overflow:visible",
+                      "height:0;text-overflow:clip",
+                      # a scrolling pane: the flex item grows and shows its text
+                      "flex:1;height:0;overflow-y:auto",
                       # min- is a floor, not a collapse
                       "min-height:0;overflow:hidden", "min-width:0;overflow:hidden"):
             with self.subTest(style=style):

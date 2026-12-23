@@ -451,34 +451,25 @@ CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 # A box collapsed to nothing with its overflow clipped hides its content as
 # surely as display:none. Either half alone is everyday layout CSS (overflow:
 # hidden is on most cards; height:0 is a spacer), so both must be present.
-# hidden, auto or scroll on either axis makes the other a scroll container
-# too, so both clip; overflow:clip clips only its own axis, so it must be the
-# collapsed one. min-height/min-width:0 is a floor, not a collapse;
-# line-height:0 gives a text-only box no height.
+# overflow:hidden anywhere in the style counts, whatever comes later; a clip
+# hides only on the collapsed axis. auto and scroll are left out: a height:0
+# flex pane with overflow:auto grows and shows its text. min-height/min-width:0
+# is a floor, not a collapse; line-height:0 gives a text-only box no height.
 COLLAPSED_BOX = re.compile(r"(?<![\w-])(?:max-)?(height|width|line-height)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
-# Only a whole declaration with valid keywords counts: the browser drops
-# `overflow:none` or `overflow:visible garbage` and keeps the earlier value.
-OVERFLOW_VALUE = r"(visible|hidden|clip|scroll|auto|overlay)"
-OVERFLOW = re.compile(
-    r"(?:^|;)\s*overflow(-[xy])?\s*:\s*" + OVERFLOW_VALUE + r"(?:\s+" + OVERFLOW_VALUE + r")?\s*(!\s*important)?\s*(?=;|$)",
-    re.I,
-)
-SCROLLS = {"hidden", "scroll", "auto", "overlay"}
+CLIPPED = re.compile(r"\boverflow(?:-[xy])?\s*:\s*hidden\b", re.I)
+OVERFLOW = re.compile(r"(?<![\w-])overflow(?:-([xy]))?\s*:\s*([a-z]+)(?:\s+([a-z]+))?")
 
 
 def _collapsed_and_clipped(style: str) -> bool:
-    axes, important = {}, set()
-    for suffix, first, second, bang in OVERFLOW.findall(style):
-        first, second = first.lower(), (second or first).lower()
-        values = {suffix[1].lower(): first} if suffix else {"x": first, "y": second}
-        for axis, value in values.items():
-            if bang or axis not in important:  # a later value loses to an earlier !important
-                axes[axis] = value
-                if bang:
-                    important.add(axis)
-    clipped = {"x", "y"} if SCROLLS & set(axes.values()) else {a for a, v in axes.items() if v == "clip"}
-    collapsed = {"x" if m.lower() == "width" else "y" for m in COLLAPSED_BOX.findall(style)}
-    return bool(collapsed & clipped)
+    style = style.lower()
+    collapsed = {"x" if side == "width" else "y" for side in COLLAPSED_BOX.findall(style)}
+    if collapsed and CLIPPED.search(style):
+        return True
+    for axis, first, second in OVERFLOW.findall(style):
+        values = {axis: first} if axis else {"x": first, "y": second or first}
+        if any(values.get(a) == "clip" for a in collapsed):
+            return True
+    return False
 
 
 def _style(attrs: dict) -> str:
