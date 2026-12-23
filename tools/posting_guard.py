@@ -497,7 +497,7 @@ LOW_CONTRAST = 1.25
 # A stylesheet or the browser's own defaults may paint these, so they do not
 # take the inline colours above them: what they do not set inline is unknown.
 OWN_PAINT_TAGS = {"a", "mark", "button", "input", "select", "textarea", "option"}
-OWN_PAINT_ATTRS = ("class", "id", "bgcolor")
+OWN_PAINT_ATTRS = ("class", "id", "bgcolor", "background")
 
 
 def _paint(style: str, prop: str):
@@ -550,8 +550,9 @@ def clean_html(markup: str):
     """Visible text and the hidden content that was removed.
 
     Returns (text, findings) with findings["hidden_blocks"] (excerpts of hidden
-    elements) and findings["hidden_text"] (everything removed, for scanning;
-    not reported). The walker keeps a name stack with HTML5 implied end tags, so
+    elements), findings["hidden_text"] (everything removed, for scanning; not
+    reported) and findings["page_text"] (visible and low-contrast text together
+    in page order, for scanning; not reported). The walker keeps a name stack with HTML5 implied end tags, so
     a stray closer cannot end a hidden element early and an unclosed <li> or
     <p> inside one cannot swallow the rest of the page; a `/>` on a non-void
     tag is ignored, as browsers do; unterminated comments and script/style
@@ -571,6 +572,7 @@ def clean_html(markup: str):
     markup = DROP_BLOCKS.sub(collect, markup)
 
     visible = []
+    page = []  # visible and faint text in page order
     hidden_buf = []
     stack = []  # open element names, innermost last
     paint = []  # (text colour, background) in effect at each stack index
@@ -579,6 +581,8 @@ def clean_html(markup: str):
     pos = 0
 
     def emit(text):
+        if hidden_at is None:
+            page.append(text)
         if hidden_at is None and not (paint and paint[-1][2]):
             if hidden_buf and text:
                 if text.strip() or "\n" in text:
@@ -587,6 +591,8 @@ def clean_html(markup: str):
                     hidden_buf.append(text)  # a space between faint runs keeps their words apart
             visible.append(text)
         else:
+            if hidden_at is None and not html.unescape(text).strip():
+                visible.append(text)  # the gap between readable children of a faint box
             hidden_buf.append(text)
 
     def flush_hidden():
@@ -664,8 +670,8 @@ def clean_html(markup: str):
     emit(markup[pos:])
     flush_hidden()
 
-    text = html.unescape("".join(visible))
-    return _fold(text), {"hidden_blocks": hidden_blocks, "hidden_text": "\n".join(hidden_parts)}
+    text, page_text = (_fold(html.unescape("".join(parts))) for parts in (visible, page))
+    return text, {"hidden_blocks": hidden_blocks, "hidden_text": "\n".join(hidden_parts), "page_text": page_text}
 
 
 def _excerpt(line: str, at: int) -> str:
@@ -762,9 +768,10 @@ def guard(raw: str, mode: str):
         mode = "html" if HTML_HINT.search(raw) else "text"
     if mode == "html":
         text, hf = clean_html(raw)
-        hidden_text, hidden_blocks = hf["hidden_text"], hf["hidden_blocks"]
+        hidden_text, hidden_blocks, page_text = hf["hidden_text"], hf["hidden_blocks"], hf["page_text"]
     else:
-        text, hidden_text, hidden_blocks = raw, "", []
+        text, hidden_text, hidden_blocks, page_text = raw, "", [], raw
+    split = page_text != text  # low-contrast text was taken out of the page
     text, tf = clean_text(text)
     hidden_text, hidden_tf = clean_text(hidden_text)
     # Invisible characters inside hidden content count and alarm like visible
@@ -778,6 +785,12 @@ def guard(raw: str, mode: str):
     hidden_text = "\n".join([hidden_text, *tf["invisible_text"]])
     findings = {"hidden_blocks": hidden_blocks, **tf, **scan(text, hidden_text)}
     verdict_line = verdict(findings)
+    if split and not verdict_line.startswith("posting_guard: ⚠"):
+        # A sentence that is part visible, part faint matches in neither piece.
+        whole = guard(page_text, "text")[1]
+        for key in ("instruction_like", "invisible_flagged", "invisible_text", "homoglyph_runs"):
+            findings[key] = whole[key]
+        verdict_line = verdict(findings)
     if not text and not verdict_line.startswith("posting_guard: ⚠"):
         findings["verdict"] = NO_TEXT_VERDICT
     else:
