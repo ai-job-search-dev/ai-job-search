@@ -552,7 +552,8 @@ def clean_html(markup: str):
     Returns (text, findings) with findings["hidden_blocks"] (excerpts of hidden
     elements), findings["hidden_text"] (everything removed, for scanning; not
     reported) and findings["page_text"] (visible and low-contrast text together
-    in page order, for scanning; not reported). The walker keeps a name stack with HTML5 implied end tags, so
+    in page order, for scanning; not reported).
+    The walker keeps a name stack with HTML5 implied end tags, so
     a stray closer cannot end a hidden element early and an unclosed <li> or
     <p> inside one cannot swallow the rest of the page; a `/>` on a non-void
     tag is ignored, as browsers do; unterminated comments and script/style
