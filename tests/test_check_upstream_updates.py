@@ -1,8 +1,10 @@
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -156,6 +158,63 @@ class FailedFetchTests(UpstreamCheckerRepoFixture):
         self.assertIn("Failed to fetch", result.stdout)
         self.assertIn("cached", result.stdout.lower())
         self.assertIn("[WARNING]", result.stdout)
+        self.assertNotIn("[OK]", result.stdout)
+
+    def test_stalled_fetch_times_out_and_falls_back_to_cached_ref(self):
+        # A remote that accepts the connection and then never answers (a
+        # dead proxy, a dropped link mid-fetch) left `git fetch` blocked
+        # forever, so the cached-ref fallback above never ran.
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(8)
+        accepted = []
+
+        def accept_and_stay_silent():
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                accepted.append(conn)
+
+        threading.Thread(target=accept_and_stay_silent, daemon=True).start()
+
+        def close_server():
+            server.close()
+            for conn in accepted:
+                conn.close()
+
+        self.addCleanup(close_server)
+
+        port = server.getsockname()[1]
+        self.add_remote("upstream", f"http://127.0.0.1:{port}/ai-job-search.git")
+        self.materialize_remote_ref("upstream")
+
+        # Run the real CLI, with the fetch budget shortened so the test is quick.
+        launcher = (
+            "import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('checker', sys.argv[1])\n"
+            "checker = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(checker)\n"
+            "checker.FETCH_TIMEOUT_SECONDS = 2\n"
+            "sys.argv = sys.argv[1:]\n"
+            "sys.exit(checker.main())\n"
+        )
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", launcher, str(self.root / "tools" / "check_upstream_updates.py")],
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail("checker was still blocked in `git fetch` after 30s")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Failed to fetch", result.stdout)
+        self.assertIn("did not finish within 2s", result.stdout)
+        self.assertIn("[WARNING] Compared against cached upstream/master", result.stdout)
         self.assertNotIn("[OK]", result.stdout)
 
 

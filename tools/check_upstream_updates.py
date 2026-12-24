@@ -18,6 +18,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +45,27 @@ def run_git(args: list[str]) -> tuple[int, str, str]:
         encoding="utf-8", errors="replace",
     )
     return res.returncode, res.stdout, res.stderr
+
+# A remote that accepts the connection and never answers would otherwise
+# block `git fetch` forever; a normal fetch of this repo takes seconds.
+FETCH_TIMEOUT_SECONDS = 120
+
+def fetch_remote(remote: str) -> tuple[int, str]:
+    """Run `git fetch <remote>` with a time limit; return (exit code, stderr)."""
+    # stderr goes to a file, not a pipe: on Windows, subprocess.run drains the
+    # pipes after killing git on timeout, and the remote helper git spawned
+    # still holds them open, so that read would block as well.
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        try:
+            res = subprocess.run(
+                ["git", "fetch", remote], cwd=str(ROOT),
+                stdout=subprocess.DEVNULL, stderr=err,
+                timeout=FETCH_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            return 1, f"git fetch did not finish within {FETCH_TIMEOUT_SECONDS:g}s"
+        err.seek(0)
+        return res.returncode, err.read()
 
 def get_remote_url(remote_name: str) -> str:
     rc, stdout, _ = run_git(["remote", "get-url", remote_name])
@@ -113,7 +135,7 @@ def main() -> int:
     fetch_failed = False
     if not args.no_fetch:
         print(f"Fetching latest from remote '{remote}'...")
-        rc, _, stderr = run_git(["fetch", remote])
+        rc, stderr = fetch_remote(remote)
         if rc != 0:
             fetch_failed = True
             print(f"Warning: Failed to fetch from remote '{remote}': {stderr.strip()}")
