@@ -104,7 +104,8 @@ class EmailDraftOfferIsOptionalAndScoped(unittest.TestCase):
         self.assertIn("roughly 120–180 words", self.email)
         self.assertIn("compiled tailored CV PDF", self.email)
         self.assertIn("Add the compiled cover letter PDF only if the user asks for it, or confirms a request printed in the posting", self.email)
-        self.assertIn("attaching the cover letter duplicates it; list the CV PDF alone", self.email)
+        self.assertIn("When neither the user asks for it nor confirms a posting request, list the CV PDF alone", self.email)
+        self.assertIn("attaching an unrequested cover letter would duplicate the short email body", self.email)
 
     def test_posting_wording_is_untrusted_data_not_an_instruction_for_the_email(self):
         for phrase in (
