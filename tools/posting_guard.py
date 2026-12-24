@@ -493,6 +493,7 @@ CSS_COLOR = re.compile(
     r"#([0-9a-f]{3}|[0-9a-f]{6})|rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*(?:[,/]\s*(1|1\.0*|100%)\s*)?\)|(white|black)",
     re.I,
 )
+CSS_IMAGE = re.compile(r"(?:url|gradient|image|image-set|cross-fade|element|paint|var)\(", re.I)
 LOW_CONTRAST = 1.25
 # A stylesheet or the browser's own defaults may paint these, so they do not
 # take the inline colours above them: what they do not set inline is unknown.
@@ -514,8 +515,8 @@ def _paint(style: str, prop: str):
         val = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip()
         if sep and (name == prop or (prop == "background-color" and name == "background")):
             value = val
-            if name == "background":
-                image = None  # only the shorthand resets the image layer; one in it fails CSS_COLOR below
+            if name == "background":  # only the shorthand resets the image layer, or sets a new one
+                image = val.lower() if CSS_IMAGE.search(val) else None
         elif sep and prop == "background-color" and name == "background-image":
             image = val.lower()
     if image not in (None, "", "none", "initial", "unset"):
@@ -785,13 +786,14 @@ def guard(raw: str, mode: str):
     tf["invisible_text"] += hidden_tf["invisible_text"]
     hidden_text = "\n".join([hidden_text, *tf["invisible_text"]])
     findings = {"hidden_blocks": hidden_blocks, **tf, **scan(text, hidden_text)}
-    verdict_line = verdict(findings)
-    if split and not verdict_line.startswith("posting_guard: ⚠"):
+    if split:
         # A sentence that is part visible, part faint matches in neither piece.
+        # Whatever else was flagged, add what the page in order shows.
         whole = guard(page_text, "text")[1]
-        for key in ("instruction_like", "invisible_flagged", "invisible_text", "homoglyph_runs"):
-            findings[key] = whole[key]
-        verdict_line = verdict(findings)
+        for key in ("instruction_like", "invisible_text", "homoglyph_runs"):
+            findings[key] += [item for item in whole[key] if item not in findings[key]]
+        findings["invisible_flagged"] = max(findings["invisible_flagged"], whole["invisible_flagged"])
+    verdict_line = verdict(findings)
     if not text and not verdict_line.startswith("posting_guard: ⚠"):
         findings["verdict"] = NO_TEXT_VERDICT
     else:
