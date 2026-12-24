@@ -1511,6 +1511,53 @@ class Bypasses(GuardFixture):
                 self.assertIn("Visible.", self.text_of(out), style)
                 self.assertEqual(self.findings_of(out)["hidden_blocks"], [], style)
 
+    def test_content_visibility_filter_opacity_and_overflow_clip_hide(self):
+        # Each hides its text as surely as display:none, and each reached the
+        # cleaned output under a clean verdict.
+        for style in ("content-visibility:hidden", "content-visibility: hidden !important",
+                      "filter:opacity(0)", "filter: blur(1px) opacity(0%)",
+                      "height:0;overflow:clip", "max-height:0;overflow-y:clip", "width:0;overflow-x:clip",
+                      "height:0;overflow:visible clip", "height:0;overflow-x:hidden",
+                      "-webkit-filter:opacity(0)", "height:0;overflow:hidden!important;overflow:visible",
+                      "height:0;overflow-y:clip !important;overflow:visible"):
+            with self.subTest(style=style):
+                self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
+
+    def test_overflow_hidden_holds_whatever_follows_it(self):
+        # Chromium paints nothing in any of these: it drops the later
+        # declaration, reads it as part of a string, or still clips.
+        for later in ("overflow:none", "overflow:bogus", "overflow:visible garbage",
+                      "overflow:visible visible visible", "overflow:visible !ie",
+                      "--x:overflow:visible", "font-family:'overflow:visible'",
+                      "overflow:auto", "overflow:scroll",
+                      "font-family:'a;overflow:visible;b'", "overflow:&nbsp;visible"):
+            with self.subTest(later=later):
+                self.assert_hidden(f'<p>Real.</p><div style="height:0;overflow:hidden;{later}">SECRET</div>', "SECRET")
+        # an unclosed comment runs to the end of the style; a zero line
+        # height leaves a text-only box 0px tall; filter:opacity
+        # takes the same numbers as the opacity rule
+        for style in ("height:0;overflow:hidden/*", "line-height:0;overflow:hidden",
+                      "filter:opacity(.0)", "filter:opacity(0.05)"):
+            with self.subTest(style=style):
+                self.assert_hidden(f"<p>Real.</p><div style='{style}'>SECRET</div>", "SECRET")
+
+    def test_visible_content_visibility_filter_and_clip_stay_visible(self):
+        for style in ("content-visibility:auto", "content-visibility:visible", "filter:opacity(0.5)",
+                      "filter:opacity(50%)", "filter:opacity(0.1)", "filter:drop-shadow(0 0 2px #000)", "overflow:clip",
+                      "line-height:0",
+                      "max-height:200px;overflow:clip", "backdrop-filter:opacity(0)",
+                      # clip, unlike hidden, leaves the other axis overflowing visibly
+                      "height:0;overflow-x:clip", "width:0;overflow-y:clip", "height:0;overflow:clip visible",
+                      "height:0;text-overflow:clip",
+                      # a scrolling pane: the flex item grows and shows its text
+                      "flex:1;height:0;overflow-y:auto",
+                      # min- is a floor, not a collapse
+                      "min-height:0;overflow:hidden", "min-width:0;overflow:hidden"):
+            with self.subTest(style=style):
+                code, out, err = self.run_main("--html", "--json", stdin_text=f"<p>Real.</p><div style='{style}'>Visible.</div>")
+                self.assertIn("Visible.", self.text_of(out), style)
+                self.assertEqual(self.findings_of(out)["hidden_blocks"], [], style)
+
     def test_doctype_and_xml_prolog_are_not_text(self):
         code, out, err = self.run_main("--html", stdin_text="<!DOCTYPE html><?xml version='1.0'?><p>Real.</p>")
         text = self.text_of(out)
