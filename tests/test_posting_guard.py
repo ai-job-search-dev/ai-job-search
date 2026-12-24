@@ -469,6 +469,53 @@ class HiddenContent(GuardFixture):
         self.assertEqual(len(self.findings_of(out)["hidden_blocks"]), 1)
         self.assertIn("SECRET", self.findings_of(out)["hidden_blocks"][0])
 
+    def test_p_closes_through_inline_wrappers_and_respects_button_scope(self):
+        # #785 / #880 follow-up: an inline element between <p> and a block-level
+        # hidden tag used to leave <p> open so a stray </p> popped the hidden
+        # element and leaked what followed. Button-scope boundaries (<button>,
+        # table cells, etc.) stop a stray </p> from reaching an outer <p>.
+        leak_cases = [
+            "<p>Apply<span><dialog>Thanks</p>SECRET</dialog></span><p>After.</p>",
+            "<p>Role<span><div hidden>Note</p>SECRET</div></span><p>After.</p>",
+            "<p>Details<span><div style='display:none'>Hint</p>SECRET</div></span><p>After.</p>",
+            "<p>Apply <b><i><dialog>x</p>SECRET</dialog></i></b></p><p>After.</p>",
+            "<p>Btn<button><div hidden>Note</p>SECRET</div></button></p><p>After.</p>",
+            "<div hidden><p>x<button>y</p>SECRET</div><p>After.</p>",
+        ]
+        for html in leak_cases:
+            with self.subTest(html=html):
+                code, out, err = self.run_main("--html", "--json", stdin_text=html)
+                self.assertEqual(code, 0, err)
+                text = self.text_of(out)
+                self.assertIn("After.", text)
+                self.assertNotIn("SECRET", text)
+                hidden = self.findings_of(out)["hidden_blocks"]
+                self.assertEqual(len(hidden), 1)
+                self.assertIn("SECRET", hidden[0])
+
+        # Inline hidden element inside <p> does not close <p>, and a block
+        # opener inside a hidden inline span closes both <p> and the span.
+        code, out, err = self.run_main(
+            "--html", "--json",
+            stdin_text=(
+                "<p>Visible <span style='display:none'>hidden inline</span> after inline.</p>"
+                "<p>Before<span style='display:none'>x<div data-src='https://example.com/vis'>Broken out.</div></span></p>"
+            ),
+        )
+        self.assertEqual(code, 0, err)
+        text = self.text_of(out)
+        self.assertIn("Visible", text)
+        self.assertIn("after inline.", text)
+        self.assertIn("Broken out.", text)
+        self.assertNotIn("hidden inline", text)
+        self.assertEqual(self.findings_of(out)["hidden_urls"], [])
+
+        # Linear-time check: deep spans + many block openers stay O(n).
+        stress = "<span>" * 5000 + "<div>x</div>" * 5000 + "</span>" * 5000
+        t0 = time.perf_counter()
+        posting_guard.guard(f"<!doctype html><html><body>{stress}</body></html>", "html")
+        self.assertLess(time.perf_counter() - t0, 1.0)
+
     def test_closed_dialog_is_a_block_boundary(self):
         # Removing the dialog must not glue the text on either side of it
         # into one word: a block-level element separates its neighbours.
