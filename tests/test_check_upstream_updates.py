@@ -217,6 +217,19 @@ class FailedFetchTests(UpstreamCheckerRepoFixture):
         self.assertIn("[WARNING] Compared against cached upstream/master", result.stdout)
         self.assertNotIn("[OK]", result.stdout)
 
+        # git's remote helper must not outlive the timeout: once it is gone,
+        # the stalled connection is closed from the client side.
+        self.assertTrue(accepted)
+        for conn in list(accepted):
+            conn.settimeout(10)
+            try:
+                while conn.recv(4096):
+                    pass
+            except ConnectionResetError:
+                pass
+            except socket.timeout:
+                self.fail("git's remote helper still holds the stalled connection open")
+
 
 class UpstreamRefMissingFileTests(UpstreamCheckerRepoFixture):
     """Simulates upstream renaming/deleting one framework file while the

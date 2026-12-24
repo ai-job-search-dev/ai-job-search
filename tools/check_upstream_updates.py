@@ -52,20 +52,36 @@ FETCH_TIMEOUT_SECONDS = 120
 
 def fetch_remote(remote: str) -> tuple[int, str]:
     """Run `git fetch <remote>` with a time limit; return (exit code, stderr)."""
-    # stderr goes to a file, not a pipe: on Windows, subprocess.run drains the
-    # pipes after killing git on timeout, and the remote helper git spawned
-    # still holds them open, so that read would block as well.
+    # stderr goes to a file, not a pipe, so waiting on git can never block on
+    # a pipe that is full or still held open by git's remote helper.
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        proc = subprocess.Popen(
+            ["git", "fetch", remote], cwd=str(ROOT),
+            stdout=subprocess.DEVNULL, stderr=err,
+        )
         try:
-            res = subprocess.run(
-                ["git", "fetch", remote], cwd=str(ROOT),
-                stdout=subprocess.DEVNULL, stderr=err,
-                timeout=FETCH_TIMEOUT_SECONDS,
-            )
+            rc = proc.wait(timeout=FETCH_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
+            stop_git(proc)
             return 1, f"git fetch did not finish within {FETCH_TIMEOUT_SECONDS:g}s"
         err.seek(0)
-        return res.returncode, err.read()
+        return rc, err.read()
+
+def stop_git(proc: subprocess.Popen) -> None:
+    """Stop a timed-out git together with the remote helper it started."""
+    try:
+        if os.name == "nt":
+            # Killing git.exe alone would leave git-remote-https.exe running.
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        else:
+            proc.terminate()  # git stops its remote helper on SIGTERM
+        proc.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        proc.kill()
+        proc.wait()
 
 def get_remote_url(remote_name: str) -> str:
     rc, stdout, _ = run_git(["remote", "get-url", remote_name])
