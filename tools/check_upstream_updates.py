@@ -16,6 +16,7 @@ import argparse
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -68,20 +69,47 @@ def fetch_remote(remote: str) -> tuple[int, str]:
         return rc, err.read()
 
 def stop_git(proc: subprocess.Popen) -> None:
-    """Stop a timed-out git together with the remote helper it started."""
-    try:
-        if os.name == "nt":
-            # Killing git.exe alone would leave git-remote-https.exe running.
+    """Kill a timed-out git together with the remote helper it started."""
+    if os.name == "nt":
+        # Killing git.exe alone would leave git-remote-https.exe running.
+        try:
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
             )
-        else:
-            proc.terminate()  # git stops its remote helper on SIGTERM
-        proc.wait(timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        proc.kill()
-        proc.wait()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    else:
+        # git does not stop its remote helper when it dies, and the helper
+        # would sit on the stalled connection, so kill git's descendants too.
+        for pid in descendant_pids(proc.pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    proc.kill()
+    proc.wait()
+
+def descendant_pids(pid: int) -> list[int]:
+    """PIDs of all processes below `pid`, from `ps`; empty if ps is unavailable."""
+    try:
+        out = subprocess.run(
+            ["ps", "-A", "-o", "pid=", "-o", "ppid="],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children: dict[int, list[int]] = {}
+    for line in out.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0].isdigit() and fields[1].isdigit():
+            children.setdefault(int(fields[1]), []).append(int(fields[0]))
+    found, todo = [], [pid]
+    while todo:
+        for child in children.get(todo.pop(), []):
+            found.append(child)
+            todo.append(child)
+    return found
 
 def get_remote_url(remote_name: str) -> str:
     rc, stdout, _ = run_git(["remote", "get-url", remote_name])
