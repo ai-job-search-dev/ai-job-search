@@ -205,6 +205,9 @@ BLOCK = {"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr",
          "aside", "figure", "form", "fieldset", "legend", "address", "hr", "td", "th", "option", "dialog"}
 IMPLIED_END = {"p", "li", "dd", "dt", "tr", "td", "th", "option"}  # an open one is closed by a sibling
 CLOSES_P = BLOCK - {"br"}  # an open <p> is closed by any block-level opener
+# WHATWG HTML5 §13.2.4.2 "in button scope": a </p> or CLOSES_P opener cannot
+# reach past one of these elements to close an outer <p>.
+BUTTON_SCOPE = {"applet", "caption", "html", "table", "td", "th", "marquee", "object", "select", "template", "button"}
 HTML_HINT = re.compile(r"<\s*(html|body|div|p)\b", re.I)
 
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -601,6 +604,7 @@ def clean_html(markup: str):
     page = []  # visible and faint text in page order
     hidden_buf = []
     stack = []  # open element names, innermost last
+    p_at = []  # parallel to stack: index of open <p> in current button scope, or None
     paint = []  # (text colour, background) in effect at each stack index
     nav_at = set()  # stack indices of open navigation elements
     hidden_at = None  # stack index of the element that started the hidden run
@@ -637,6 +641,7 @@ def clean_html(markup: str):
     def pop_to(index):
         nonlocal nav_at
         del stack[index:]
+        del p_at[index:]
         del paint[index:]
         nav_at = {i for i in nav_at if i < index}
         if hidden_at is not None and hidden_at >= len(stack):
@@ -655,10 +660,15 @@ def clean_html(markup: str):
         if name in BLOCK:
             emit("\n")
         if closing:
-            index = last_index(name)
+            index = (p_at[-1] if p_at else None) if name == "p" else last_index(name)
             if index is not None:
                 pop_to(index)
             continue  # a closer with no matching opener is ignored
+        if name not in VOID:
+            if name in IMPLIED_END and stack and stack[-1] == name:
+                pop_to(len(stack) - 1)  # sibling closes the open one
+            elif name in CLOSES_P and p_at and p_at[-1] is not None:
+                pop_to(p_at[-1])
         is_nav = bool(nav_at) or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
         is_hidden = (hidden_at is not None) or _is_hidden(raw_attrs, name)
         if is_hidden and not is_nav:
@@ -666,12 +676,14 @@ def clean_html(markup: str):
                 hidden_parts.append(u)
         if name in VOID:
             continue
-        if name in IMPLIED_END and stack and stack[-1] == name:
-            pop_to(len(stack) - 1)  # sibling closes the open one
-        elif name in CLOSES_P and stack and stack[-1] == "p":
-            pop_to(len(stack) - 1)
         stack.append(name)
         idx = len(stack) - 1
+        if name == "p":
+            p_at.append(idx)
+        elif name in BUTTON_SCOPE:
+            p_at.append(None)
+        else:
+            p_at.append(p_at[-1] if p_at else None)
         attrs = _attrs(raw_attrs)
         style = _style(attrs)
         own = (_paint(style, "color"), _paint(style, "background-color"))
