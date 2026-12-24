@@ -185,6 +185,10 @@ HIDDEN_STYLE = re.compile(
     r"|(?:-webkit-)?filter\s*:[^;]*\bopacity\(\s*(?:0+(?:\.0+)?%?|0*\.0\d*)\s*\)"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
+    r"|clip\s*:\s*rect\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%))(?:\s*,\s*\1\s*,\s*\1\s*,\s*\1|\s+\1\s+\1\s+\1)\s*(?:\)|/\*|\Z)"
+    r"|(?:-webkit-)?clip-path\s*:\s*(?:(?:margin|border|padding|content|fill|stroke|view)-box\s+)?circle\(\s*0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%])(?:\s+at\s+[^;\s)][^;)]*|\s*)(?:\)|/\*|\Z)"
+    r"|(?:-webkit-)?clip-path\s*:\s*(?:(?:margin|border|padding|content|fill|stroke|view)-box\s+)?ellipse\(\s*(?:0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%])\s+(?!at\b)[^\s;)]+|(?!at\b)[^\s;)]+\s+0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%]))(?:\s+at\s+[^;\s)][^;)]*|\s*)(?:\)|/\*|\Z)"
+    r"|(?:-webkit-)?clip-path\s*:\s*(?:(?:margin|border|padding|content|fill|stroke|view)-box\s+)?polygon\(\s*(?:(?:nonzero|evenodd)\s*,\s*)?0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%])(?:(?:\s*,\s*|\s+)0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%]))+\s*(?:\)|/\*|\Z)"
     r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
     r"|clip-path\s*:\s*inset\(\s*(?:(?:(?!round\b)[^\s;)]+\s+){0,3}100(?:\.0+)?%(?:\s+(?!round\b)[^\s;)]+){0,3}|(?:5\d|[6-9]\d|100)(?:\.\d+)?%(?:\s+(?!round\b)[^\s;)]+)?|(?!round\b)[^\s;)]+\s+(?:5\d|[6-9]\d|100)(?:\.\d+)?%)(?:\s+round\b[^;)]*|\s*)(?:\)|\Z)"
     r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
