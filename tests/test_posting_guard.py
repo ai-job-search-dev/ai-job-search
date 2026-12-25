@@ -1666,6 +1666,38 @@ class Bypasses(GuardFixture):
         self.assertIn("Python and SQL", self.text_of(out))
         self.assertNotIn("SECRET", self.text_of(out))
 
+    def test_a_text_colour_with_no_alpha_is_hidden(self):
+        for color in ("rgba(0,0,0,0)", "rgba(255, 255, 255, 0.0) !important", "rgb(0 0 0 / 0)", "rgb(0 0 0 / 0%)",
+                      "rgba(0,0,0,.05)", "#0000", "#ffffff00", "#00000019", "hsla(0, 0%, 0%, 0)", "hsl(0 0% 0% / 0)"):
+            with self.subTest(color=color):
+                self.assert_hidden(f"<p>Real.</p><p style='color:{color}'>SECRET</p><p>More.</p>", "SECRET")
+        self.assert_hidden("<p>Real.</p><div style='color:rgba(0,0,0,0)'><p>SECRET</p></div>", "SECRET")
+        # a background with no alpha shows the one behind it
+        self.assert_hidden(
+            "<div style='background:#fff'><p>Real.</p>"
+            "<p style='background:rgba(0,0,0,0);color:#fff'>SECRET</p></div>", "SECRET")
+
+    def test_a_text_colour_a_reader_can_see_stays_visible(self):
+        styles = (
+            "color:rgb(0,0,0)", "color:rgb(10, 20, 0)", "color:rgb(0 0 0)", "color:rgba(0,0,0,1)", "color:rgba(0,0,0,0.5)",
+            "color:rgba(0,0,0,0.1)", "color:rgba(0,0,0,10%)", "color:rgb(0 0 0 / 60%)", "color:hsl(0, 0%, 0%)",
+            "color:#000", "color:#100", "color:#000000", "color:#0000001a", "color:#000f",
+            "background-color:rgba(0,0,0,0)", "border-color:rgba(0,0,0,0)",
+            "color:rgba(0,0,0,0);color:#000",
+            # the letters are drawn by the gradient, the fill, the outline or the shadow
+            "background:linear-gradient(#06c,#c06);-webkit-background-clip:text;color:rgba(0,0,0,0)",
+            "color:rgba(0,0,0,0);-webkit-text-fill-color:#000", "color:rgba(0,0,0,0);-webkit-text-stroke:1px #000",
+            "color:rgba(0,0,0,0);text-shadow:0 0 0 #000",
+        )
+        pages = [f"<p style='{style}'>Python and SQL</p>" for style in styles]
+        pages.append("<div style='color:rgba(0,0,0,0)'><p style='color:#000'>Python and SQL</p></div>")
+        pages.append("<div style='color:rgba(0,0,0,0)'><p class='intro'>Python and SQL</p></div>")
+        for page in pages:
+            with self.subTest(page=page):
+                code, out, err = self.run_main("--html", "--json", stdin_text=page)
+                self.assertIn("Python and SQL", self.text_of(out), page)
+                self.assertEqual(self.findings_of(out)["hidden_blocks"], [], page)
+
     def test_entity_encoded_and_comment_broken_style_values_still_hide(self):
         # A browser decodes the attribute and ignores /**/ inside a declaration
         # before it parses the CSS; the regex saw neither and showed the text

@@ -8,8 +8,9 @@ makes the obvious payload classes visible deterministically, before Step 1
 evaluates anything:
 
   * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
-    color:transparent, text under 1.25:1 contrast against an inline background
-    (white on white), clip/clip-path, off-screen positioning, a zero-height
+    color:transparent, a text colour with an alpha under 0.1 (rgba(0,0,0,0)),
+    text under 1.25:1 contrast against an inline background (white on white),
+    clip/clip-path, off-screen positioning, a zero-height
     or zero-width box with overflow:hidden, the `hidden` attribute,
     aria-hidden, a <dialog> without `open`, content-visibility:hidden,
     filter:opacity(0), a collapsed box with overflow:clip; the style value is
@@ -517,6 +518,15 @@ CSS_COLOR = re.compile(
     r"#([0-9a-f]{3}|[0-9a-f]{6})|rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*(?:[,/]\s*(1|1\.0*|100%)\s*)?\)|(white|black)",
     re.I,
 )
+# A colour with an alpha under 0.1 (the limit for opacity above) is as good as
+# transparent, whatever the background; not when a gradient, outline or shadow
+# draws the letters instead.
+CSS_CLEAR = re.compile(
+    r"#(?:[0-9a-f]{3}[01]|[0-9a-f]{6}(?:0[0-9a-f]|1\d))"
+    r"|(?:rgb|hsl)a?\((?:(?:[^,/)]+,){3}|[^,/)]+/)\s*(?:0+(?:\.0\d*)?|\.0\d*|\d(?:\.\d+)?%)\s*\)",
+    re.I,
+)
+DRAWN_TEXT = re.compile(r"background-clip\s*:\s*text|text-(?:fill-color|stroke|shadow)", re.I)
 CSS_IMAGE = re.compile(r"(?:url|gradient|image|image-set|cross-fade|element|paint|var)\(", re.I)
 LOW_CONTRAST = 1.25
 # A stylesheet or the browser's own defaults may paint these, so they do not
@@ -526,7 +536,7 @@ OWN_PAINT_ATTRS = ("class", "id", "bgcolor", "background")
 
 
 def _paint(style: str, prop: str):
-    """The element's own colour for prop: (r, g, b), "unknown", or None when unset.
+    """The element's own colour for prop: (r, g, b), "clear", "unknown", or None when unset.
 
     `background` counts for background-color; the last declaration wins. A
     background-image layer makes the background unknown; a background of
@@ -549,6 +559,10 @@ def _paint(style: str, prop: str):
         return "currentcolor"
     if value is None or value.lower() in ("", "inherit", "initial", "unset", "currentcolor", "transparent", "none"):
         return None
+    if CSS_CLEAR.fullmatch(value):
+        if prop == "background-color":
+            return None
+        return "unknown" if DRAWN_TEXT.search(style) else "clear"
     m = CSS_COLOR.fullmatch(value)
     if not m:
         return "unknown"
@@ -683,7 +697,8 @@ def clean_html(markup: str):
             bg = fg
         # Faint is decided per text run, not per subtree: a child that sets
         # readable colours inside a faint container stays visible.
-        faint = isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST
+        faint = fg == "clear" or (
+            isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST)
         paint.append((fg, bg, faint))
         if is_nav:
             nav_at.add(idx)
