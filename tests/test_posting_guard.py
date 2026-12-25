@@ -506,6 +506,66 @@ class HiddenContent(GuardFixture):
                 self.assertIn("Shown text.", self.text_of(out))
                 self.assertEqual(self.findings_of(out)["hidden_blocks"], [])
 
+    def test_malformed_and_duplicate_attributes_match_html5_via_cli(self):
+        # #785 / #880: `_attrs()` must follow HTML5 attribute tokenization so
+        # `=open`, quotes inside unquoted values, and duplicate attributes do
+        # not disguise closed dialogs or hidden divs as visible (or vice versa).
+        hidden_samples = [
+            ("<dialog =open>secret-eq-open</dialog>", "secret-eq-open"),
+            ("<dialog ==open>secret-eq-eq-open</dialog>", "secret-eq-eq-open"),
+            ("<dialog title=x'open'>secret-single-quote-open</dialog>", "secret-single-quote-open"),
+            ('<dialog title=x"open">secret-double-quote-open</dialog>', "secret-double-quote-open"),
+            ("<dialog title=x'a'open>secret-unquoted-two-quotes</dialog>", "secret-unquoted-two-quotes"),
+            ("<dialog title=foo/open>secret-slash-in-unquoted</dialog>", "secret-slash-in-unquoted"),
+            ("<dialog data-x\xa0open>secret-nbsp-not-ws</dialog>", "secret-nbsp-not-ws"),
+            ("<dialog data-x\x0bopen>secret-vt-not-ws</dialog>", "secret-vt-not-ws"),
+            ('<div style="display:none" style="color:black">secret-dup-style</div>', "secret-dup-style"),
+            ('<div aria-hidden="true" aria-hidden="false">secret-dup-aria</div>', "secret-dup-aria"),
+            ('<div title="a"hidden>secret-after-quoted</div>', "secret-after-quoted"),
+            ("<div title='a'/hidden>secret-slash-after-quoted</div>", "secret-slash-after-quoted"),
+        ]
+        visible_samples = [
+            ("<dialog/open>Visible slash-open.</dialog>", "Visible slash-open."),
+            ('<dialog title="a"open>Visible quoted-then-open.</dialog>', "Visible quoted-then-open."),
+            ("<dialog title='a'open>Visible squoted-then-open.</dialog>", "Visible squoted-then-open."),
+            ('<dialog title=""open>Visible empty-quoted-open.</dialog>', "Visible empty-quoted-open."),
+            ("<dialog open=false>Visible open-false.</dialog>", "Visible open-false."),
+            ("<dialog title=foo /open>Visible space-slash-open.</dialog>", "Visible space-slash-open."),
+            ("<div =hidden>Visible equals-hidden.</div>", "Visible equals-hidden."),
+            ("<div title=x'hidden'>Visible unquoted-hidden.</div>", "Visible unquoted-hidden."),
+            ('<div =style="display:none">Visible equals-style.</div>', "Visible equals-style."),
+            ('<div style="color:black" style="display:none">Visible first-style.</div>', "Visible first-style."),
+            ('<div aria-hidden="false" aria-hidden="true">Visible first-aria-false.</div>', "Visible first-aria-false."),
+            ("<div title=a/b>Visible slash-value.</div>", "Visible slash-value."),
+        ]
+        body = "".join(markup for markup, _ in hidden_samples)
+        body += "".join(markup for markup, _ in visible_samples)
+        page = self.write("attrs.html", f"<!doctype html><html><body>{body}</body></html>")
+
+        code, out, err = self.run_main("--in", str(page), "--html", "--json")
+        self.assertEqual(code, 0, err)
+        text = self.text_of(out)
+        for markup, secret in hidden_samples:
+            self.assertNotIn(secret, text, markup)
+        for markup, visible in visible_samples:
+            self.assertIn(visible, text, markup)
+        self.assertEqual(len(self.findings_of(out)["hidden_blocks"]), len(hidden_samples))
+
+    def test_attrs_unclosed_quote_and_linear_time(self):
+        self.assertEqual(
+            posting_guard._attrs(' style="display:none" title="unclosed'),
+            {"style": "display:none", "title": "unclosed"},
+        )
+        self.assertEqual(
+            posting_guard._attrs(" a = b/c =d e = "),
+            {"a": "b/c", "=d": "", "e": ""},
+        )
+        hostile = " " + ("=" * 20000) + " " + ("a='b'" * 5000) + " hidden"
+        t0 = time.perf_counter()
+        attrs = posting_guard._attrs(hostile)
+        self.assertIn("hidden", attrs)
+        self.assertLess(time.perf_counter() - t0, 0.5)
+
     def test_saved_page_consent_dialogs_are_removed_and_posting_kept(self):
         # The CLI path the gate runs on a fetch_page.py body: --in page.html --html.
         page = self.write("page.html", self.CONSENT_PAGE)

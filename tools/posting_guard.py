@@ -199,7 +199,6 @@ PRESTRIP = re.compile(r"<!DOCTYPE[^>]*>|<\?[^>]*\?>", re.I)
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 DROP_BLOCKS = re.compile(r"<(script|style|noscript|svg|template)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
 TAG = re.compile(r"<(/?)([a-zA-Z][\w:-]*)((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", re.S)
-ATTR = re.compile(r"([^\s=/\"'>]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>\"']+)))?")
 VOID = {"br", "img", "input", "meta", "link", "hr", "wbr", "source", "area", "base", "col", "embed", "param", "track"}
 BLOCK = {"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "br", "section", "article",
          "header", "footer", "table", "thead", "tbody", "blockquote", "pre", "dd", "dt", "dl", "nav", "main",
@@ -445,11 +444,63 @@ def clean_text(text: str):
     return _fold(text), {"invisible_chars": counts, "invisible_flagged": flagged, "invisible_text": invisible_text}
 
 
+# ASCII whitespace in HTML5 tag tokenization (NBSP and VT are not separators).
+_HTML_WS = " \t\n\f\r"
+
+
 def _attrs(raw: str) -> dict:
-    out = {}
-    for m in ATTR.finditer(raw):
-        value = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else (m.group(4) or "")
-        out[m.group(1).lower()] = value
+    """Parse an HTML start-tag attribute list the way a browser does.
+
+    Follows WHATWG HTML5 §13.2.5.32-39:
+      * `/` outside a value separates attributes (`<dialog/open>` has `open`);
+      * a leading `=` starts the attribute name (`<dialog =open>` has `=open`,
+        not `open`);
+      * quotes inside an unquoted value are literal characters
+        (`<dialog title=x'open'>` has `title="x'open'"`, not `open`);
+      * after a closing quote, a new attribute starts even without whitespace
+        (`<dialog title="a"open>` has `open`);
+      * duplicate attribute names keep the first value, not the last.
+    """
+    out: dict = {}
+    i, n = 0, len(raw)
+    while i < n:
+        while i < n and (raw[i] in _HTML_WS or raw[i] == "/"):
+            i += 1
+        if i >= n:
+            break
+        start = i
+        i += 1  # first char belongs to the name even when it is '='
+        while i < n and raw[i] not in _HTML_WS and raw[i] not in "/=":
+            i += 1
+        name = raw[start:i].lower()
+        while i < n and raw[i] in _HTML_WS:
+            i += 1
+        if i >= n or raw[i] != "=":
+            out.setdefault(name, "")
+            continue
+        i += 1
+        while i < n and raw[i] in _HTML_WS:
+            i += 1
+        if i >= n:
+            out.setdefault(name, "")
+            break
+        quote = raw[i]
+        if quote in ('"', "'"):
+            i += 1
+            start = i
+            end = raw.find(quote, i)
+            if end == -1:
+                value = raw[start:]
+                i = n
+            else:
+                value = raw[start:end]
+                i = end + 1
+        else:
+            start = i
+            while i < n and raw[i] not in _HTML_WS:
+                i += 1
+            value = raw[start:i]
+        out.setdefault(name, value)
     return out
 
 
