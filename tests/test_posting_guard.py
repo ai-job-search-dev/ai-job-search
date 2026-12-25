@@ -1668,10 +1668,19 @@ class Bypasses(GuardFixture):
 
     def test_a_text_colour_with_no_alpha_is_hidden(self):
         for color in ("rgba(0,0,0,0)", "rgba(255, 255, 255, 0.0) !important", "rgb(0 0 0 / 0)", "rgb(0 0 0 / 0%)",
-                      "rgba(0,0,0,.05)", "#0000", "#ffffff00", "#00000019", "hsla(0, 0%, 0%, 0)", "hsl(0 0% 0% / 0)"):
+                      "rgba(0,0,0,.05)", "rgba(0,0,0,.5%)", "rgba(0,0,0,09%)", "#0000", "#ffffff00", "#00000019", "hsla(0, 0%, 0%, 0)", "hsl(0 0% 0% / 0)"):
             with self.subTest(color=color):
                 self.assert_hidden(f"<p>Real.</p><p style='color:{color}'>SECRET</p><p>More.</p>", "SECRET")
         self.assert_hidden("<p>Real.</p><div style='color:rgba(0,0,0,0)'><p>SECRET</p></div>", "SECRET")
+        # a fill, outline or shadow that paints nothing does not draw the letters
+        for style in ("text-shadow:none", "text-shadow:0 0 1px", "text-shadow:0 0 #0000, 0 0 rgba(1,2,3,0)",
+                      "text-shadow:0 0 #000;text-shadow:none", "-webkit-text-fill-color:transparent",
+                      "-webkit-text-stroke:0 #000", "-webkit-text-stroke:1px transparent", "background-clip:text"):
+            with self.subTest(style=style):
+                self.assert_hidden(f"<p>Real.</p><p style='color:rgba(0,0,0,0);{style}'>SECRET</p>", "SECRET")
+        self.assert_hidden(
+            "<p>Real.</p><div style='text-shadow:0 0 #000'>"
+            "<p style='color:rgba(0,0,0,0);text-shadow:none'>SECRET</p></div>", "SECRET")
         # a background with no alpha shows the one behind it
         self.assert_hidden(
             "<div style='background:#fff'><p>Real.</p>"
@@ -1692,6 +1701,11 @@ class Bypasses(GuardFixture):
         pages = [f"<p style='{style}'>Python and SQL</p>" for style in styles]
         pages.append("<div style='color:rgba(0,0,0,0)'><p style='color:#000'>Python and SQL</p></div>")
         pages.append("<div style='color:rgba(0,0,0,0)'><p class='intro'>Python and SQL</p></div>")
+        # the clear colour and what draws the letters can sit on different elements
+        for drawn in ("background:linear-gradient(#06c,#c06);-webkit-background-clip:text", "text-shadow:0 0 0 #000",
+                      "-webkit-text-fill-color:#000"):
+            for outer, inner in (("color:rgba(0,0,0,0)", drawn), (drawn, "color:rgba(0,0,0,0)")):
+                pages.append(f"<div style='{outer}'><p style='{inner}'>Python and SQL</p></div>")
         for page in pages:
             with self.subTest(page=page):
                 code, out, err = self.run_main("--html", "--json", stdin_text=page)
