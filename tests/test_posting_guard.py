@@ -1687,7 +1687,9 @@ class Bypasses(GuardFixture):
             "<p style='background:rgba(0,0,0,0);color:#fff'>SECRET</p></div>", "SECRET")
 
         # a file called text is not a clip
-        self.assert_hidden("<p>Real.</p><p style='background:url(text.png);color:rgba(0,0,0,0)'>SECRET</p>", "SECRET")
+        for url in ("url(text.png)", "url( text )", "url('a text b.png')"):
+            with self.subTest(url=url):
+                self.assert_hidden(f"<p>Real.</p><p style=\"background:{url};color:rgba(0,0,0,0)\">SECRET</p>", "SECRET")
 
     def test_a_long_run_of_zeros_in_a_text_stroke_is_fast(self):
         page = f"<p style='-webkit-text-stroke:{'0' * 40000}'>x</p>"

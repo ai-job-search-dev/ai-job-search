@@ -530,7 +530,7 @@ CSS_CLEAR = re.compile(
 NOT_A_COLOR = re.compile(
     CSS_CLEAR.pattern + r"|\b(?:transparent|currentcolor|none|initial|inherit|unset|revert|thin|medium|thick)\b"
     r"|(?<![#\w])[-+]?[\d.]+[a-z%]*", re.I)
-# The separate word, so not url(text.png); browsers also write the clip inside `background`.
+# The separate word; browsers also write the clip inside `background`.
 CLIP_TEXT = re.compile(r"(?<![^\s,)])text(?![^\s,])")
 STROKE_WIDTH = re.compile(r"(?<![#\w.(,])(?:0*(?:\.0*)?[1-9]|thin|medium|thick)", re.I)
 CSS_IMAGE = re.compile(r"(?:url|gradient|image|image-set|cross-fade|element|paint|var)\(", re.I)
@@ -600,7 +600,7 @@ def _draws(style: str, above: dict) -> dict:
         draws["text-stroke"] = bool(STROKE_WIDTH.search(stroke) and re.search(r"[a-z#]", NOT_A_COLOR.sub("", stroke)))
     # The gradient of a clipped background shows through the letters of every child too.
     clip = css.get("background-clip", "") + " " + css.get("background", "")
-    if CLIP_TEXT.search(clip) and _paint(style, "background-color") not in (None, "currentcolor"):
+    if CLIP_TEXT.search(re.sub(r"url\([^()]*\)", "", clip)) and _paint(style, "background-color") not in (None, "currentcolor"):
         draws["background-clip"] = True
     return draws
 
