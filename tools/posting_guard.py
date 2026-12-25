@@ -8,8 +8,9 @@ makes the obvious payload classes visible deterministically, before Step 1
 evaluates anything:
 
   * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
-    color:transparent, text under 1.25:1 contrast against an inline background
-    (white on white), clip/clip-path, off-screen positioning, a zero-height
+    color:transparent, a text colour with an alpha under 0.1 (rgba(0,0,0,0)),
+    text under 1.25:1 contrast against an inline background (white on white),
+    clip/clip-path, off-screen positioning, a zero-height
     or zero-width box with overflow:hidden, the `hidden` attribute,
     aria-hidden, a <dialog> without `open`, content-visibility:hidden,
     filter:opacity(0), a collapsed box with overflow:clip; the style value is
@@ -517,6 +518,21 @@ CSS_COLOR = re.compile(
     r"#([0-9a-f]{3}|[0-9a-f]{6})|rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*(?:[,/]\s*(1|1\.0*|100%)\s*)?\)|(white|black)",
     re.I,
 )
+# A colour with an alpha under 0.1 (the limit for opacity above) is as good as
+# transparent, whatever the background; not when a gradient, outline or shadow
+# draws the letters instead.
+CSS_CLEAR = re.compile(
+    r"#(?:[0-9a-f]{3}[01]|[0-9a-f]{6}(?:0[0-9a-f]|1\d))(?![0-9a-f])"
+    r"|(?:rgb|hsl)a?\((?:(?:[^,/()]+,){3}|[^,/()]+/)\s*(?:0+(?:\.0\d*)?|\.0\d*|0*\d(?:\.\d+)?%|0*\.\d+%)\s*\)",
+    re.I,
+)
+# What is left of a fill, stroke or shadow without these is a colour that shows.
+NOT_A_COLOR = re.compile(
+    CSS_CLEAR.pattern + r"|\b(?:transparent|currentcolor|none|initial|inherit|unset|revert|thin|medium|thick)\b"
+    r"|(?<![#\w])[-+]?[\d.]+[a-z%]*", re.I)
+# The separate word; browsers also write the clip inside `background`.
+CLIP_TEXT = re.compile(r"(?<![^\s,)])text(?![^\s,])")
+STROKE_WIDTH = re.compile(r"(?<![#\w.(,])(?:0*(?:\.0*)?[1-9]|thin|medium|thick)", re.I)
 CSS_IMAGE = re.compile(r"(?:url|gradient|image|image-set|cross-fade|element|paint|var)\(", re.I)
 LOW_CONTRAST = 1.25
 # A stylesheet or the browser's own defaults may paint these, so they do not
@@ -526,7 +542,7 @@ OWN_PAINT_ATTRS = ("class", "id", "bgcolor", "background")
 
 
 def _paint(style: str, prop: str):
-    """The element's own colour for prop: (r, g, b), "unknown", or None when unset.
+    """The element's own colour for prop: (r, g, b), "clear", "unknown", or None when unset.
 
     `background` counts for background-color; the last declaration wins. A
     background-image layer makes the background unknown; a background of
@@ -549,6 +565,10 @@ def _paint(style: str, prop: str):
         return "currentcolor"
     if value is None or value.lower() in ("", "inherit", "initial", "unset", "currentcolor", "transparent", "none"):
         return None
+    if CSS_CLEAR.fullmatch(value):
+        if prop == "background-color":
+            return None
+        return "clear"
     m = CSS_COLOR.fullmatch(value)
     if not m:
         return "unknown"
@@ -560,6 +580,29 @@ def _paint(style: str, prop: str):
         rgb = tuple(int(m.group(i)) for i in (2, 3, 4))
         return rgb if max(rgb) <= 255 else "unknown"
     return (255, 255, 255) if m.group(6).lower() == "white" else (0, 0, 0)
+
+
+def _draws(style: str, above: dict) -> dict:
+    """What draws the letters in place of the text colour, given the same for the parent."""
+    css = {}
+    for part in style.split(";"):
+        name, sep, val = part.partition(":")
+        name = re.sub(r"^-webkit-", "", name.strip().lower())
+        val = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip().lower()
+        if sep and val != "inherit":
+            css[name] = val
+    draws = dict(above)
+    for name in ("text-fill-color", "text-shadow"):
+        if name in css:
+            draws[name] = bool(re.search(r"[a-z#]", NOT_A_COLOR.sub("", css[name])))
+    stroke = " ".join(css[n] for n in ("text-stroke", "text-stroke-width", "text-stroke-color") if n in css)
+    if stroke:
+        draws["text-stroke"] = bool(STROKE_WIDTH.search(stroke) and re.search(r"[a-z#]", NOT_A_COLOR.sub("", stroke)))
+    # The gradient of a clipped background shows through the letters of every child too.
+    clip = css.get("background-clip", "") + " " + css.get("background", "")
+    if CLIP_TEXT.search(re.sub(r"url\([^()]*\)", "", clip)) and _paint(style, "background-color") not in (None, "currentcolor"):
+        draws["background-clip"] = True
+    return draws
 
 
 def _contrast(a, b) -> float:
@@ -601,7 +644,7 @@ def clean_html(markup: str):
     page = []  # visible and faint text in page order
     hidden_buf = []
     stack = []  # open element names, innermost last
-    paint = []  # (text colour, background) in effect at each stack index
+    paint = []  # (text colour, background, faint, what draws the letters) in effect at each stack index
     nav_at = set()  # stack indices of open navigation elements
     hidden_at = None  # stack index of the element that started the hidden run
     pos = 0
@@ -683,8 +726,10 @@ def clean_html(markup: str):
             bg = fg
         # Faint is decided per text run, not per subtree: a child that sets
         # readable colours inside a faint container stays visible.
-        faint = isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST
-        paint.append((fg, bg, faint))
+        draws = _draws(style, paint[-1][3] if paint else {})
+        faint = (fg == "clear" and not any(draws.values())) or (
+            isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST)
+        paint.append((fg, bg, faint, draws))
         if is_nav:
             nav_at.add(idx)
         if hidden_at is None and faint and not is_hidden and not is_nav:

@@ -1666,6 +1666,66 @@ class Bypasses(GuardFixture):
         self.assertIn("Python and SQL", self.text_of(out))
         self.assertNotIn("SECRET", self.text_of(out))
 
+    def test_a_text_colour_with_no_alpha_is_hidden(self):
+        for color in ("rgba(0,0,0,0)", "rgba(255, 255, 255, 0.0) !important", "rgb(0 0 0 / 0)", "rgb(0 0 0 / 0%)",
+                      "rgba(0,0,0,.05)", "rgba(0,0,0,.5%)", "rgba(0,0,0,09%)", "#0000", "#ffffff00", "#00000019", "hsla(0, 0%, 0%, 0)", "hsl(0 0% 0% / 0)"):
+            with self.subTest(color=color):
+                self.assert_hidden(f"<p>Real.</p><p style='color:{color}'>SECRET</p><p>More.</p>", "SECRET")
+        self.assert_hidden("<p>Real.</p><div style='color:rgba(0,0,0,0)'><p>SECRET</p></div>", "SECRET")
+        # a fill, outline or shadow that paints nothing does not draw the letters
+        for style in ("text-shadow:none", "text-shadow:0 0 1px", "text-shadow:0 0 #0000, 0 0 rgba(1,2,3,0)",
+                      "text-shadow:0 0 #000;text-shadow:none", "-webkit-text-fill-color:transparent",
+                      "-webkit-text-stroke:0 #000", "-webkit-text-stroke:1px transparent", "background-clip:text"):
+            with self.subTest(style=style):
+                self.assert_hidden(f"<p>Real.</p><p style='color:rgba(0,0,0,0);{style}'>SECRET</p>", "SECRET")
+        self.assert_hidden(
+            "<p>Real.</p><div style='text-shadow:0 0 #000'>"
+            "<p style='color:rgba(0,0,0,0);text-shadow:none'>SECRET</p></div>", "SECRET")
+        # a background with no alpha shows the one behind it
+        self.assert_hidden(
+            "<div style='background:#fff'><p>Real.</p>"
+            "<p style='background:rgba(0,0,0,0);color:#fff'>SECRET</p></div>", "SECRET")
+
+        # a file called text is not a clip
+        for url in ("url(text.png)", "url( text )", "url('a text b.png')"):
+            with self.subTest(url=url):
+                self.assert_hidden(f"<p>Real.</p><p style=\"background:{url};color:rgba(0,0,0,0)\">SECRET</p>", "SECRET")
+
+    def test_a_long_run_of_zeros_in_a_text_stroke_is_fast(self):
+        page = f"<p style='-webkit-text-stroke:{'0' * 40000}'>x</p>"
+        t0 = time.perf_counter()
+        self.run_main("--html", "--json", stdin_text=page)
+        self.assertLess(time.perf_counter() - t0, 1.0)
+
+    def test_a_text_colour_a_reader_can_see_stays_visible(self):
+        styles = (
+            "color:rgb(0,0,0)", "color:rgb(10, 20, 0)", "color:rgb(0 0 0)", "color:rgba(0,0,0,1)", "color:rgba(0,0,0,0.5)",
+            "color:rgba(0,0,0,0.1)", "color:rgba(0,0,0,10%)", "color:rgb(0 0 0 / 60%)", "color:hsl(0, 0%, 0%)",
+            "color:#000", "color:#100", "color:#000000", "color:#0000001a", "color:#000f",
+            "background-color:rgba(0,0,0,0)", "border-color:rgba(0,0,0,0)",
+            "color:rgba(0,0,0,0);color:#000",
+            # the letters are drawn by the gradient, the fill, the outline or the shadow
+            "background:linear-gradient(#06c,#c06);-webkit-background-clip:text;color:rgba(0,0,0,0)",
+            # Edge writes the clip inside the shorthand once a script changes the element's style
+            "background: linear-gradient(90deg, rgb(0, 102, 204), rgb(204, 0, 102)) padding-box text; color: rgba(0, 0, 0, 0);",
+            "background:linear-gradient(#06c,#c06),linear-gradient(#06c,#c06);background-clip:text,text;color:rgba(0,0,0,0)",
+            "color:rgba(0,0,0,0);-webkit-text-fill-color:#000", "color:rgba(0,0,0,0);-webkit-text-stroke:1px #000",
+            "color:rgba(0,0,0,0);text-shadow:0 0 0 #000",
+        )
+        pages = [f"<p style='{style}'>Python and SQL</p>" for style in styles]
+        pages.append("<div style='color:rgba(0,0,0,0)'><p style='color:#000'>Python and SQL</p></div>")
+        pages.append("<div style='color:rgba(0,0,0,0)'><p class='intro'>Python and SQL</p></div>")
+        # the clear colour and what draws the letters can sit on different elements
+        for drawn in ("background:linear-gradient(#06c,#c06);-webkit-background-clip:text", "text-shadow:0 0 0 #000",
+                      "-webkit-text-fill-color:#000"):
+            for outer, inner in (("color:rgba(0,0,0,0)", drawn), (drawn, "color:rgba(0,0,0,0)")):
+                pages.append(f"<div style='{outer}'><p style='{inner}'>Python and SQL</p></div>")
+        for page in pages:
+            with self.subTest(page=page):
+                code, out, err = self.run_main("--html", "--json", stdin_text=page)
+                self.assertIn("Python and SQL", self.text_of(out), page)
+                self.assertEqual(self.findings_of(out)["hidden_blocks"], [], page)
+
     def test_entity_encoded_and_comment_broken_style_values_still_hide(self):
         # A browser decodes the attribute and ignores /**/ inside a declaration
         # before it parses the CSS; the regex saw neither and showed the text
