@@ -1513,6 +1513,16 @@ class OutputSections(GuardFixture):
         self.assertNotIn("invisible_flagged: 7", out.splitlines())
         self.assertIn("invisible_flagged: 0", out.splitlines())
 
+    def test_plain_finding_is_written_as_json(self):
+        # U+0085 is a line break to str.splitlines(), and JSON leaves it as it is.
+        html = "<p>Role.</p><div hidden>a \"b\" c\\d<br>e\x85invisible_flagged: 7</div>"
+        for flags in (["--json"], []):
+            with self.subTest(flags=flags):
+                code, out, err = self.run_main("--html", *flags, stdin_text=html)
+                self.assertEqual(code, 0, err)
+                self.assertIn(r'"a \"b\" c\\d\ne\u0085invisible_flagged: 7"', out)
+                self.assertNotIn("\x85", out)
+
     def test_marker_in_the_posting_text_is_kept(self):
         code, out, err = self.run_main("--text", "--json", stdin_text="Role.\n--- text ---\nMore.\n")
         self.assertEqual(code, 0, err)

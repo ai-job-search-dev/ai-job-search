@@ -837,8 +837,10 @@ def _quote(value, **options) -> str:
     quote as `\\n`, and `\\u002d` reads back as the same `-`. Only the start of
     the marker is replaced, because two markers can share their dashes
     (`--- text --- text ---`) and replacing whole ones would miss the second.
+    U+0085 is escaped too: JSON leaves it, and some readers break the line there.
     """
-    return json.dumps(value, ensure_ascii=False, **options).replace("--- text", "\\u002d-- text")
+    quoted = json.dumps(value, ensure_ascii=False, **options)
+    return quoted.replace("--- text", "\\u002d-- text").replace("\x85", "\\u0085")
 
 
 def _plain_findings(findings: dict) -> str:
