@@ -17,7 +17,7 @@ failure below produces a clean compile, a correct page count, and a PDF that pas
                       count was correct and whose visual read looked fine.
   page ends early     A non-final page that stops well short of the bottom.
   final page thin     A last page mostly empty, which reads as an unfinished document.
-  footer collision    Body text pushed into the page-number band, the usual result of
+  footer collision    Body text pushed into the page number, the usual result of
                       rescuing a page with \\enlargethispage or a negative \\vspace.
 
 Page count is deliberately NOT checked here: `tools/verify_pdf.py --pages` already does
@@ -39,9 +39,9 @@ each line's TEXT starts, after any list marker merged into it, not by its left e
 `find_orphans`).
 
 The thresholds below are calibrated for the stock moderncv (`cv/`) and cover.cls
-(`cover_letters/`) geometry. A template registered via `/add-template` may need them
-retuned - an article-class page number sitting outside the 90pt footer band, for
-instance, is read as body text and turns the space above it into a phantom hole.
+(`cover_letters/`) geometry. The footer is not assumed from a fixed margin: it is read
+from each page (see `Page.footer`), so a template registered via `/add-template` with a
+small bottom margin, or with no page number at all, is measured correctly.
 
 Usage:
     python tools/verify_layout.py cv/main_acme_ml_engineer.pdf
@@ -78,10 +78,24 @@ BOTTOM_LIMIT_FRACTION = 0.25
 # A final page emptier than this reads as an unfinished document.
 LAST_PAGE_THIN_FRACTION = 0.35
 
-# The page-number footer lives in the bottom margin and is a text line like any other to
-# Poppler. Ignore this band when measuring the body, or every page looks like it has a
-# hole above its footer.
+# A footer (page number or running footer) is a text line like any other to Poppler, so
+# it is found per page rather than assumed from a fixed margin: a template with a 0.64cm
+# bottom margin instead of moderncv's ~1in is laid out correctly and must not be flagged.
+# The page's lowest line is the footer when it sits in this bottom band AND either reads
+# as a page number or stands clear of the text above it. The band only bounds where a
+# footer may sit; it does not exclude body text.
 FOOTER_BAND_PT = 90.0
+
+# "2", "2/3", "2 of 3", "Page 2", "Page 2 of 3".
+PAGE_NUMBER_RE = re.compile(r"^\s*(page\s+)?\d{1,3}(\s*(/|of)\s*\d{1,3})?\s*$", re.I)
+
+# A footer that is not a page number must stand this many of its own line heights clear
+# of the text above it; otherwise it is the last line of the body.
+FOOTER_ISOLATION_RATIO = 2.0
+
+# Body text closer to the page number than this many of the page number's line heights
+# has run into it.
+FOOTER_CLEARANCE_RATIO = 2.0
 
 # A line indented at least this far past the page's left edge is a bullet or a
 # continuation, not an entry header or a section heading.
@@ -136,10 +150,33 @@ class Page:
         self.height = height
         self.lines = sorted(lines, key=lambda l: l.top)
 
+    @functools.cached_property
+    def footer(self) -> Line | None:
+        """The page's footer line, read from the page instead of a fixed margin.
+
+        The lowest line is a footer when it sits in the bottom FOOTER_BAND_PT and either
+        reads as a page number or stands at least FOOTER_ISOLATION_RATIO of its height
+        clear of the line above. A page whose text runs to a small bottom margin with no
+        page number has no footer: all of it is body.
+        """
+        if not self.lines:
+            return None
+        last = max(self.lines, key=lambda l: l.top)
+        if last.top < self.height - FOOTER_BAND_PT:
+            return None
+        if PAGE_NUMBER_RE.match(last.text):
+            return last
+        above = [l for l in self.lines if l.top < last.top - SAME_PRINTED_LINE_PT]
+        if above and last.top - max(l.bottom for l in above) >= last.height * FOOTER_ISOLATION_RATIO:
+            return last
+        return None
+
     @property
     def body(self) -> list[Line]:
-        cutoff = self.height - FOOTER_BAND_PT
-        return [l for l in self.lines if l.top < cutoff]
+        footer = self.footer
+        if footer is None:
+            return list(self.lines)
+        return [l for l in self.lines if l.top < footer.top - SAME_PRINTED_LINE_PT]
 
     @property
     def empty(self) -> bool:
@@ -160,9 +197,18 @@ class Page:
 
     @property
     def footer_crowded(self) -> bool:
-        """One line in the bottom band is a page number; two means body text spilled in."""
-        band = self.height - FOOTER_BAND_PT
-        return len({round(l.top, 1) for l in self.lines if l.top >= band}) > 1
+        """Body text has run into the page number.
+
+        Only a page-number footer can be crowded: a running footer is recognised by
+        standing clear of the text, so it never is. The test is clearance, not a fixed
+        band, so a small bottom margin with a page number below it passes, while text
+        pushed down onto the page number (\\enlargethispage, a negative \\vspace) fails.
+        """
+        footer = self.footer
+        if footer is None or not PAGE_NUMBER_RE.match(footer.text) or not self.body:
+            return False
+        clearance = footer.top - max(l.bottom for l in self.body)
+        return clearance < footer.height * FOOTER_CLEARANCE_RATIO
 
     def is_indented(self, line: Line) -> bool:
         return line.left > self.left_edge + INDENT_PT
@@ -413,8 +459,8 @@ def report(path: Path, pages: list[Page]) -> list[str]:
             )
         if page.footer_crowded:
             problems.append(
-                f"p{i} has body text inside the bottom margin band, colliding with the "
-                "footer; stop stretching the page with \\enlargethispage and cut content"
+                f"p{i} has body text running into the page number; stop stretching the "
+                "page with \\enlargethispage and cut content"
             )
         if i == len(pages) > 1 and share > LAST_PAGE_THIN_FRACTION:
             problems.append(
