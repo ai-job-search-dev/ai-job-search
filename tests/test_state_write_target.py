@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -113,6 +114,39 @@ class StateWriteTarget(unittest.TestCase):
         outside = self.write_jobs(self.elsewhere / "seen_jobs.json")
         link_directory(self.root / "job_scraper" / "linked", self.elsewhere)
         self.assert_refused("job_scraper/linked/seen_jobs.json", outside)
+
+    def occupy_backup_names(self, occupy):
+        """Take every backup name --migrate could pick in the next minute."""
+        start = datetime.now()
+        for second in range(60):
+            stamp = start + timedelta(seconds=second)
+            occupy(self.state.with_name(f"{self.state.name}.bak-{stamp:%Y%m%d-%H%M%S}"))
+
+    def assert_migrate_stops_at_the_backup(self, taken):
+        before = self.state.read_bytes()
+        proc = self.run_tool("job_key.py", "--audit", "--migrate")
+        self.assertEqual(taken.read_text(encoding="utf-8"), "keep")
+        self.assertEqual(self.state.read_bytes(), before, "no rewrite without a backup")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("already exists", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_the_backup_does_not_follow_a_link(self):
+        self.write_jobs(self.state)
+        outside = self.elsewhere / "notes.txt"
+        outside.write_text("keep", encoding="utf-8")
+        try:
+            self.occupy_backup_names(lambda path: path.is_symlink() or path.symlink_to(outside))
+        except OSError as exc:  # Windows without Developer Mode or admin rights (WinError 1314)
+            self.skipTest(f"cannot create symlinks here: {exc}")
+        self.assert_migrate_stops_at_the_backup(outside)
+
+    def test_the_backup_does_not_replace_a_file(self):
+        self.write_jobs(self.state)
+        names = []
+        self.occupy_backup_names(lambda path: (names.append(path), path.write_text("keep", encoding="utf-8")))
+        self.assert_migrate_stops_at_the_backup(names[0])
+        self.assertEqual({name.read_text(encoding="utf-8") for name in names}, {"keep"})
 
     def test_read_only_use_takes_any_path(self):
         outside = self.write_jobs(self.elsewhere / "seen_jobs.json")

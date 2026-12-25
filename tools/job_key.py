@@ -305,6 +305,10 @@ def migrate(path: Path, doc, seen: dict) -> dict:
         return report
 
     backup = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+    try:
+        open(backup, "x").close()  # exclusive: copy2 would follow a link or replace a file already there
+    except FileExistsError:
+        sys.exit(f"{backup} already exists - nothing was changed, run it again")
     shutil.copy2(path, backup)
     report["backup"] = str(backup)
 
