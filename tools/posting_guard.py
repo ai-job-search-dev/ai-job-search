@@ -57,7 +57,9 @@ for a saved page and --text for portal CLI output, pasted or archived text;
 without either the mode is guessed from the content, which is a fallback, not
 a documented path. Output: the verdict line, a `--- findings ---` block (JSON
 with --json), then `--- text ---` and the cleaned text, or `saved=<path>` when
---out is given. Exit 0 when a posting is evaluated; 1 when the input has no text
+--out is given. A quote in the findings never contains that marker, so the first
+`--- text ---` is always the real one and all that follows it is the posting.
+Exit 0 when a posting is evaluated; 1 when the input has no text
 to evaluate: the run writes no cleaned posting and removes an existing --out
 file, so a cleaned posting left there by an earlier run is never read as this
 one. The verdict on exit 1 is `posting_guard: refused (no text to evaluate)`,
@@ -482,9 +484,12 @@ def _style(attrs: dict) -> str:
 
     A browser decodes `display&#58;none` before parsing the CSS and ignores
     `/**/` inside a declaration, so both hid the content while the regex saw
-    neither. Normalise before matching.
+    neither. Normalise before matching. No comment closes after the last `*/`,
+    so the rest is left alone: searching it for each unclosed `/*` is slow.
     """
-    return CSS_COMMENT.sub("", html.unescape(attrs.get("style", "")))
+    style = html.unescape(attrs.get("style", ""))
+    end = style.rfind("*/") + 2 if "*/" in style else 0
+    return CSS_COMMENT.sub("", style[:end]) + style[end:]
 
 
 # Elements the browser's own stylesheet hides unless an attribute opens them
@@ -731,14 +736,9 @@ def scan(visible: str, hidden: str) -> dict:
         if match:
             seen.add(stripped)
             instruction_like.append(_excerpt(stripped, match.start()))
-    hidden_urls = []
-    for url in URL.findall(hidden):
-        if url not in hidden_urls:
-            hidden_urls.append(url)
-    homoglyphs = []
-    for word in WORD.findall(visible + "\n" + hidden):
-        if LATIN.search(word) and CONFUSABLE.search(word) and word not in homoglyphs:
-            homoglyphs.append(word)
+    hidden_urls = list(dict.fromkeys(URL.findall(hidden)))
+    words = dict.fromkeys(WORD.findall(visible + "\n" + hidden))
+    homoglyphs = [word for word in words if LATIN.search(word) and CONFUSABLE.search(word)]
     return {
         "instruction_like": instruction_like,
         "hidden_urls": hidden_urls,
@@ -815,7 +815,8 @@ def guard(raw: str, mode: str):
         # Whatever else was flagged, add what the page in order shows.
         whole = guard(page_text, "text")[1]
         for key in ("instruction_like", "invisible_text", "homoglyph_runs"):
-            findings[key] += [item for item in whole[key] if item not in findings[key]]
+            have = set(findings[key])
+            findings[key] += [item for item in whole[key] if item not in have]
         findings["invisible_flagged"] = max(findings["invisible_flagged"], whole["invisible_flagged"])
     verdict_line = verdict(findings)
     if not text and not verdict_line.startswith("posting_guard: ⚠"):
@@ -825,12 +826,27 @@ def guard(raw: str, mode: str):
     return text, findings
 
 
+TEXT_MARKER = "--- text ---"
+
+
+def _quote(value, **options) -> str:
+    """`value` as JSON that never contains the marker that opens the text section.
+
+    Findings quote the posting, so a hidden block can hold that marker and
+    pass its next lines off as the cleaned text. JSON writes a newline in a
+    quote as `\\n`, and `\\u002d` reads back as the same `-`. Only the start of
+    the marker is replaced, because two markers can share their dashes
+    (`--- text --- text ---`) and replacing whole ones would miss the second.
+    """
+    return json.dumps(value, ensure_ascii=False, **options).replace("--- text", "\\u002d-- text")
+
+
 def _plain_findings(findings: dict) -> str:
     lines = []
     for key in ("hidden_blocks", "instruction_like", "invisible_text", "hidden_urls", "homoglyph_runs"):
         items = findings[key]
         lines.append(f"{key} ({len(items)}):")
-        lines.extend(f'  - "{item}"' for item in items)
+        lines.extend(f"  - {_quote(item)}" for item in items)
     lines.append("invisible_chars: " + (", ".join(f"{k}={v}" for k, v in findings["invisible_chars"].items()) or "none"))
     lines.append(f"invisible_flagged: {findings['invisible_flagged']}")
     lines.append(f"visible_url_count: {findings['visible_url_count']}")
@@ -912,7 +928,7 @@ def main(argv=None) -> int:
     cleaned, findings = guard(raw, args.mode)
     print(findings["verdict"])
     print("--- findings ---")
-    print(json.dumps(findings, ensure_ascii=False, indent=2) if args.json else _plain_findings(findings))
+    print(_quote(findings, indent=2) if args.json else _plain_findings(findings))
     # No cleaned text means nothing to evaluate, whatever the verdict says: a
     # page whose only content is flagged hidden text keeps its ⚠ verdict (the
     # alarm is for the user) but exits 1 like a refusal, so a caller can branch
@@ -940,7 +956,7 @@ def main(argv=None) -> int:
                 print(f"posting_guard: cannot remove output: {exc}", file=sys.stderr)
                 return 2
     else:
-        print("--- text ---")
+        print(TEXT_MARKER)
         print(cleaned)
     return 1 if no_text else 0
 
