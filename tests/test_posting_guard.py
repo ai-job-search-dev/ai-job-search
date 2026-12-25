@@ -1686,6 +1686,15 @@ class Bypasses(GuardFixture):
             "<div style='background:#fff'><p>Real.</p>"
             "<p style='background:rgba(0,0,0,0);color:#fff'>SECRET</p></div>", "SECRET")
 
+        # a file called text is not a clip
+        self.assert_hidden("<p>Real.</p><p style='background:url(text.png);color:rgba(0,0,0,0)'>SECRET</p>", "SECRET")
+
+    def test_a_long_run_of_zeros_in_a_text_stroke_is_fast(self):
+        page = f"<p style='-webkit-text-stroke:{'0' * 40000}'>x</p>"
+        t0 = time.perf_counter()
+        self.run_main("--html", "--json", stdin_text=page)
+        self.assertLess(time.perf_counter() - t0, 1.0)
+
     def test_a_text_colour_a_reader_can_see_stays_visible(self):
         styles = (
             "color:rgb(0,0,0)", "color:rgb(10, 20, 0)", "color:rgb(0 0 0)", "color:rgba(0,0,0,1)", "color:rgba(0,0,0,0.5)",
@@ -1695,6 +1704,9 @@ class Bypasses(GuardFixture):
             "color:rgba(0,0,0,0);color:#000",
             # the letters are drawn by the gradient, the fill, the outline or the shadow
             "background:linear-gradient(#06c,#c06);-webkit-background-clip:text;color:rgba(0,0,0,0)",
+            # Edge writes the clip inside the shorthand once a script changes the element's style
+            "background: linear-gradient(90deg, rgb(0, 102, 204), rgb(204, 0, 102)) padding-box text; color: rgba(0, 0, 0, 0);",
+            "background:linear-gradient(#06c,#c06),linear-gradient(#06c,#c06);background-clip:text,text;color:rgba(0,0,0,0)",
             "color:rgba(0,0,0,0);-webkit-text-fill-color:#000", "color:rgba(0,0,0,0);-webkit-text-stroke:1px #000",
             "color:rgba(0,0,0,0);text-shadow:0 0 0 #000",
         )
