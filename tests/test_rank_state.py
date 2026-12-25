@@ -18,8 +18,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-REPO = Path(__file__).resolve().parent.parent
-TOOL = REPO / "tools" / "rank_state.py"
+from tests._state_repo import make_state_repo
 
 TODAY = "2026-09-03"
 
@@ -42,7 +41,9 @@ class RankStateCase(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        self.state = self.tmp / "seen_jobs.json"
+        repo = make_state_repo(self.tmp / "repo")
+        self.tool = repo / "tools" / "rank_state.py"
+        self.state = repo / "job_scraper" / "seen_jobs.json"
         self.addCleanup(self._tmp.cleanup)
 
     def write_state(self, seen):
@@ -71,7 +72,7 @@ class RankStateCase(unittest.TestCase):
             # tracker in a working copy must never leak into these tests.
             args = (*args, "--tracker", str(self.tmp / "none.csv"))
         proc = subprocess.run(
-            [sys.executable, str(TOOL), *args, "--state", str(self.state), "--today", today, *clock],
+            [sys.executable, str(self.tool), *args, "--state", str(self.state), "--today", today, *clock],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -220,7 +221,7 @@ class Candidates(RankStateCase):
         tracker = self.tmp / "tracker.csv"
         tracker.write_bytes("date,company,role\r\n2026-08-01,Ørsted,SOC Analyst\r\n".encode("cp1252"))
         proc = subprocess.run(
-            [sys.executable, str(TOOL), "candidates", "--state", str(self.state), "--tracker", str(tracker)],
+            [sys.executable, str(self.tool), "candidates", "--state", str(self.state), "--tracker", str(tracker)],
             capture_output=True, text=True, encoding="utf-8",
         )
         self.assertEqual(proc.returncode, 1)
@@ -341,7 +342,7 @@ class Candidates(RankStateCase):
 
     def test_missing_state_file_exits_nonzero(self):
         proc = subprocess.run(
-            [sys.executable, str(TOOL), "candidates", "--state", str(self.tmp / "nope.json"),
+            [sys.executable, str(self.tool), "candidates", "--state", str(self.tmp / "nope.json"),
              "--tracker", str(self.tmp / "n.csv")],
             capture_output=True, text=True, encoding="utf-8",
         )
@@ -504,7 +505,7 @@ class Apply(RankStateCase):
             .encode("cp1252")
         )
         proc = subprocess.run(
-            [sys.executable, str(TOOL), "apply", "--state", str(self.state), "--today", TODAY,
+            [sys.executable, str(self.tool), "apply", "--state", str(self.state), "--today", TODAY,
              "--tracker", str(tracker), "--results", self.results([self._scored()])],
             capture_output=True, text=True, encoding="utf-8",
         )
@@ -1123,7 +1124,7 @@ class Unreachable(RankStateCase):
         ):
             with self.subTest(command=args[0], results=args[-1]):
                 proc = subprocess.run(
-                    [sys.executable, str(TOOL), *args, "--state", str(self.state), "--today", TODAY],
+                    [sys.executable, str(self.tool), *args, "--state", str(self.state), "--today", TODAY],
                     capture_output=True, text=True, encoding="utf-8",
                 )
                 self.assertEqual(proc.returncode, 1)

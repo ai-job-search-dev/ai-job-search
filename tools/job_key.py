@@ -41,10 +41,12 @@ Usage:
 `--audit --migrate` rewrites, in place, the company_title keys that no longer
 match the current rule: backup first, old->new reported, a new key that already
 exists is reported and left alone, and a second run changes nothing. Malformed
-keys and legacy three-part keys are reported by the audit, not renamed.
+keys and legacy three-part keys are reported by the audit, not renamed. It
+writes only inside this repo's job_scraper/; a plain `--audit` reads any path.
 
 Exit 0 when a key is produced, or when an audit finds nothing. Exit 1 when an
-audit finds violations.
+audit finds violations. Exit 2 on a usage error, or a `--migrate` path outside
+job_scraper/.
 """
 
 import argparse
@@ -58,6 +60,8 @@ import tempfile
 import unicodedata
 from datetime import datetime
 from pathlib import Path
+
+from rank_state import check_state_target
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "job_scraper" / "seen_jobs.json"
@@ -301,6 +305,10 @@ def migrate(path: Path, doc, seen: dict) -> dict:
         return report
 
     backup = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+    try:
+        open(backup, "x").close()  # exclusive: copy2 would follow a link or replace a file already there
+    except FileExistsError:
+        sys.exit(f"{backup} already exists - nothing was changed, run it again")
     shutil.copy2(path, backup)
     report["backup"] = str(backup)
 
@@ -383,6 +391,10 @@ def main() -> int:
 
     if args.migrate and not args.audit:
         ap.error("--migrate needs --audit")
+    if args.migrate:
+        reason = check_state_target(Path(args.audit))  # the backup is written beside it
+        if reason:
+            ap.error(f"cannot migrate {args.audit}: it {reason}")
     if args.audit:
         return audit(Path(args.audit), args.migrate)
     if args.company is None or args.title is None:
