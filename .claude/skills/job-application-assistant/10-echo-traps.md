@@ -1,5 +1,5 @@
 ---
-framework_version: 1.0.1
+framework_version: 1.0.2
 ---
 
 # Echo Traps
@@ -12,8 +12,8 @@ informal wording, in an application reads it as generated from the posting, and 
 costs more than any keyword match gains. The goal is not to hide that AI helped; it is
 text that reads as written from the candidate's career.
 
-This file applies to CVs, cover letters, and application-form free text
-(`08-application-forms.md`).
+This file applies to CVs, cover letters, `/apply`'s email application draft, and
+application-form free text (`08-application-forms.md`).
 
 ## Trap 1: Echo words
 
