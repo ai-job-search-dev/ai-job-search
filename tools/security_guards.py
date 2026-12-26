@@ -360,6 +360,34 @@ def _key(name: str) -> str:
 _FRONTMATTER_KEY = re.compile(r"^([A-Za-z0-9_-]+):\s*(.*)$")
 
 
+def _strip_yaml_comment(value: str) -> str:
+    """Strip an unquoted trailing YAML comment (preceded by whitespace)."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for i, ch in enumerate(value):
+        if escaped:
+            escaped = False
+            continue
+        if in_double:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == '"':
+            in_double = True
+        elif ch == "'":
+            in_single = True
+        elif ch == "#" and (i == 0 or value[i - 1] in (" ", "\t")):
+            return value[:i].strip()
+    return value.strip()
+
+
 def _frontmatter(text: str):
     """Parse the YAML-ish frontmatter the repo's skills use, stdlib only.
 
@@ -380,14 +408,32 @@ def _frontmatter(text: str):
     data: dict = {}
     key = None
     for raw in lines[1:end]:
-        if raw[:1] in (" ", "\t"):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        is_seq = stripped == "-" or (
+            stripped.startswith("-") and stripped[1:2] in (" ", "\t")
+        )
+        if raw[:1] in (" ", "\t") or (
+            is_seq
+            and key is not None
+            and (data[key] == "" or isinstance(data[key], list))
+        ):
             if key is None:
                 continue
-            stripped = raw.strip()
-            if stripped.startswith("- "):
+            if is_seq:
                 if not isinstance(data[key], list):
                     data[key] = []
-                data[key].append(stripped[2:].strip())
+                item = _strip_yaml_comment(stripped[1:].strip())
+                if item:
+                    data[key].append(item)
+            elif isinstance(data[key], list):
+                cont = _strip_yaml_comment(stripped)
+                if cont:
+                    if data[key]:
+                        data[key][-1] = (data[key][-1] + " " + cont).strip()
+                    else:
+                        data[key].append(cont)
             elif isinstance(data[key], str):
                 data[key] = (data[key] + " " + stripped).strip()
             continue

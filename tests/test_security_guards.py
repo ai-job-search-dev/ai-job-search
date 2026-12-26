@@ -378,6 +378,45 @@ class SkillGrantGuardTests(GuardRepoFixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn("'Bash'", result.stdout)
 
+    def test_zero_indent_yaml_list_allowed_tools_is_caught(self):
+        # Standard YAML 1.2 block sequence at column 0 (as emitted by yaml.safe_dump).
+        self.core_skill.write_text(
+            "---\nname: example\ndescription: test\nallowed-tools:\n- Read\n- Bash\n---\n# Example\n",
+            encoding="utf-8",
+        )
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("'Bash'", result.stdout)
+
+    def test_blank_and_comment_separated_yaml_list_allowed_tools_is_caught(self):
+        for separator in ("\n", "# allowed tools below\n"):
+            with self.subTest(separator=separator):
+                self.core_skill.write_text(
+                    f"---\nname: example\ndescription: test\nallowed-tools:\n{separator}  - Read\n  - Bash\n---\n# Example\n",
+                    encoding="utf-8",
+                )
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("'Bash'", result.stdout)
+
+    def test_yaml_list_inline_comments_are_stripped_quote_aware(self):
+        # Valid allowlisted entries with trailing YAML comments must pass.
+        self.core_skill.write_text(
+            "---\nname: example\ndescription: test\nallowed-tools:\n- Read # safe\n- Grep # also safe\n---\n# Example\n",
+            encoding="utf-8",
+        )
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        # Quoted '#' inside a value must not be stripped as a comment.
+        parsed = security_guards._frontmatter(
+            '---\nallowed-tools:\n- "Read # literal" # trailing\n- \'Grep # literal\' # trailing\n---\n'
+        )
+        self.assertEqual(
+            parsed["allowed-tools"],
+            ['"Read # literal"', "'Grep # literal'"],
+        )
+
     def test_folded_description_does_not_confuse_parser(self):
         # The fixture's description folds across lines that mention Bash, Edit,
         # Write. Only the allowed-tools line counts.
