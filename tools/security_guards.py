@@ -380,14 +380,30 @@ def _frontmatter(text: str):
     data: dict = {}
     key = None
     for raw in lines[1:end]:
-        if raw[:1] in (" ", "\t"):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        is_seq = stripped == "-" or (
+            stripped.startswith("-") and stripped[1:2] in (" ", "\t")
+        )
+        if raw[:1] in (" ", "\t") or (
+            is_seq
+            and key is not None
+            and (data[key] == "" or isinstance(data[key], list))
+        ):
             if key is None:
                 continue
-            stripped = raw.strip()
-            if stripped.startswith("- "):
+            if is_seq:
                 if not isinstance(data[key], list):
                     data[key] = []
-                data[key].append(stripped[2:].strip())
+                item = stripped[1:].strip()
+                if item:
+                    data[key].append(item)
+            elif isinstance(data[key], list):
+                if data[key]:
+                    data[key][-1] = (data[key][-1] + " " + stripped).strip()
+                else:
+                    data[key].append(stripped)
             elif isinstance(data[key], str):
                 data[key] = (data[key] + " " + stripped).strip()
             continue
