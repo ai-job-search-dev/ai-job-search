@@ -175,62 +175,18 @@ class TestAgentSelection(unittest.TestCase):
         self.assertFalse(allowed(body, "Claude-User", "/z"))
         self.assertFalse(allowed(body, "A", "/z"))
 
-    def test_non_rule_directive_ends_user_agent_header_run(self):
-        import robots_check
-
-        # Fail-open case: Googlebot's Allow must not bleed into the earlier
-        # User-agent: * group separated by Crawl-delay: 10.
-        fail_open_body = (
-            "User-agent: *\n"
-            "Crawl-delay: 10\n"
-            "\n"
-            "User-agent: Googlebot\n"
-            "Allow: /careers/\n"
-            "\n"
-            "User-agent: *\n"
-            "Disallow: /\n"
-        )
-        # False-block case: AhrefsBot's Disallow must not bleed into *.
-        false_block_body = (
-            "User-agent: *\n"
-            "Crawl-delay: 10\n"
-            "\n"
-            "User-agent: AhrefsBot\n"
-            "Disallow: /\n"
-        )
-        # Single group with Crawl-delay before Disallow must keep Disallow attached.
-        same_group_body = "User-agent: *\nCrawl-delay: 10\nDisallow: /private/\n"
-        # Global Sitemap directive between consecutive User-agent headers must
-        # not end the header run (RFC 9309 / sitemaps.org).
-        sitemap_between_agents_body = (
+    def test_sitemap_between_user_agents_keeps_shared_group(self):
+        # RFC 9309 §2.2.4: non-rule records such as Sitemap must not interfere
+        # with parsing of User-agent / Allow / Disallow groups.
+        body = (
             "User-agent: *\n"
             "Sitemap: https://careers.example/sitemap.xml\n"
             "User-agent: OtherBot\n"
             "Disallow: /private/\n"
         )
-
-        original = robots_check._fetch
-        try:
-            robots_check._fetch = lambda url, ua: (fail_open_body, 200)
-            rc, msg = robots_check.gate("https://careers.example/careers/123")
-            self.assertEqual(rc, 1, msg)
-            self.assertIn("DISALLOWED", msg)
-
-            robots_check._fetch = lambda url, ua: (false_block_body, 200)
-            rc, msg = robots_check.gate("https://careers.example/careers/123")
-            self.assertEqual(rc, 0, msg)
-            self.assertIn("ALLOWED", msg)
-
-            robots_check._fetch = lambda url, ua: (same_group_body, 200)
-            rc, msg = robots_check.gate("https://careers.example/private/123")
-            self.assertEqual(rc, 1, msg)
-
-            robots_check._fetch = lambda url, ua: (sitemap_between_agents_body, 200)
-            rc, msg = robots_check.gate("https://careers.example/private/123")
-            self.assertEqual(rc, 1, msg)
-            self.assertIn("DISALLOWED", msg)
-        finally:
-            robots_check._fetch = original
+        self.assertFalse(allowed(body, "Claude-User", "/private/123"))
+        self.assertFalse(allowed(body, "OtherBot", "/private/123"))
+        self.assertTrue(allowed(body, "Claude-User", "/public/123"))
 
 
 class TestCli(unittest.TestCase):

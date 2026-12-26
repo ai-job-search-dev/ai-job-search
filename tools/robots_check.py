@@ -246,7 +246,7 @@ def _groups(text):
     "User-agent: *" went unseen, every rule in its group was dropped for want
     of an agent, and "Disallow: /" read as allow-all.
     """
-    out, rules, saw_directive = {}, None, False
+    out, rules = {}, None
     for raw in text.removeprefix('\ufeff').splitlines():
         line = raw.split('#', 1)[0].strip()
         if not line or ':' not in line:
@@ -254,17 +254,13 @@ def _groups(text):
         field, _, value = line.partition(':')
         field, value = field.strip().lower(), value.strip()
         if field == 'user-agent':
-            if rules is None or saw_directive:
+            if rules is None or rules:
                 rules = []
-            saw_directive = False
             records = out.setdefault(value.lower(), [])
             if not records or records[-1] is not rules:
                 records.append(rules)
-        elif rules is not None:
-            if field != 'sitemap':
-                saw_directive = True
-            if field in ('allow', 'disallow'):
-                rules.append((field == 'allow', value))
+        elif field in ('allow', 'disallow') and rules is not None:
+            rules.append((field == 'allow', value))
     return out
 
 def _match(pattern, path):
