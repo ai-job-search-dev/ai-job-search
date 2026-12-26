@@ -200,6 +200,14 @@ class TestAgentSelection(unittest.TestCase):
         )
         # Single group with Crawl-delay before Disallow must keep Disallow attached.
         same_group_body = "User-agent: *\nCrawl-delay: 10\nDisallow: /private/\n"
+        # Global Sitemap directive between consecutive User-agent headers must
+        # not end the header run (RFC 9309 / sitemaps.org).
+        sitemap_between_agents_body = (
+            "User-agent: *\n"
+            "Sitemap: https://careers.example/sitemap.xml\n"
+            "User-agent: OtherBot\n"
+            "Disallow: /private/\n"
+        )
 
         original = robots_check._fetch
         try:
@@ -216,6 +224,11 @@ class TestAgentSelection(unittest.TestCase):
             robots_check._fetch = lambda url, ua: (same_group_body, 200)
             rc, msg = robots_check.gate("https://careers.example/private/123")
             self.assertEqual(rc, 1, msg)
+
+            robots_check._fetch = lambda url, ua: (sitemap_between_agents_body, 200)
+            rc, msg = robots_check.gate("https://careers.example/private/123")
+            self.assertEqual(rc, 1, msg)
+            self.assertIn("DISALLOWED", msg)
         finally:
             robots_check._fetch = original
 

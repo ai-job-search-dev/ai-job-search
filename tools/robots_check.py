@@ -261,7 +261,8 @@ def _groups(text):
             if not records or records[-1] is not rules:
                 records.append(rules)
         elif rules is not None:
-            saw_directive = True
+            if field != 'sitemap':
+                saw_directive = True
             if field in ('allow', 'disallow'):
                 rules.append((field == 'allow', value))
     return out
