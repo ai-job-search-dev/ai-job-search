@@ -175,6 +175,50 @@ class TestAgentSelection(unittest.TestCase):
         self.assertFalse(allowed(body, "Claude-User", "/z"))
         self.assertFalse(allowed(body, "A", "/z"))
 
+    def test_non_rule_directive_ends_user_agent_header_run(self):
+        import robots_check
+
+        # Fail-open case: Googlebot's Allow must not bleed into the earlier
+        # User-agent: * group separated by Crawl-delay: 10.
+        fail_open_body = (
+            "User-agent: *\n"
+            "Crawl-delay: 10\n"
+            "\n"
+            "User-agent: Googlebot\n"
+            "Allow: /careers/\n"
+            "\n"
+            "User-agent: *\n"
+            "Disallow: /\n"
+        )
+        # False-block case: AhrefsBot's Disallow must not bleed into *.
+        false_block_body = (
+            "User-agent: *\n"
+            "Crawl-delay: 10\n"
+            "\n"
+            "User-agent: AhrefsBot\n"
+            "Disallow: /\n"
+        )
+        # Single group with Crawl-delay before Disallow must keep Disallow attached.
+        same_group_body = "User-agent: *\nCrawl-delay: 10\nDisallow: /private/\n"
+
+        original = robots_check._fetch
+        try:
+            robots_check._fetch = lambda url, ua: (fail_open_body, 200)
+            rc, msg = robots_check.gate("https://careers.example/careers/123")
+            self.assertEqual(rc, 1, msg)
+            self.assertIn("DISALLOWED", msg)
+
+            robots_check._fetch = lambda url, ua: (false_block_body, 200)
+            rc, msg = robots_check.gate("https://careers.example/careers/123")
+            self.assertEqual(rc, 0, msg)
+            self.assertIn("ALLOWED", msg)
+
+            robots_check._fetch = lambda url, ua: (same_group_body, 200)
+            rc, msg = robots_check.gate("https://careers.example/private/123")
+            self.assertEqual(rc, 1, msg)
+        finally:
+            robots_check._fetch = original
+
 
 class TestCli(unittest.TestCase):
     def test_module_is_importable_and_cli_exists(self):
