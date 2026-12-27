@@ -19,7 +19,7 @@ evaluates anything:
     and reported as excerpts under `hidden_blocks`. Comments and
     script/style/noscript/svg/template blocks are removed and scanned too but
     not listed (every page has them);
-  * invisible characters (zero-width, bidi controls, soft hyphen, BOM) -
+  * invisible characters (zero-width, bidi and other controls, soft hyphen, BOM) -
     removed and counted; the ones that indicate tampering (a zero-width
     character inside a word, a bidi override or isolate) are flagged;
   * Unicode tag characters (U+E0000-U+E007F) - a second alphabet that renders
@@ -145,6 +145,9 @@ ZERO_WIDTH = "​‌‍⁠⁡⁢⁣⁤"
 BIDI = "‎‏‪‫‬‭‮⁦⁧⁨⁩"
 BIDI_TAMPER = "‭‮⁦⁧⁨⁩"  # overrides and isolates
 FORMAT = "­  "  # soft hyphen, line/paragraph separators
+# Control characters that render as nothing or that a terminal obeys (ESC,
+# backspace, C1 CSI). The ones that end a line or count as a space are not here.
+FORMAT += "".join(map(chr, (*range(0x00, 0x09), *range(0x0E, 0x1C), 0x1F, 0x7F, *range(0x80, 0x85), *range(0x86, 0xA0))))
 BOM = "﻿"
 # U+E0000-U+E007F: the Unicode "tags" block, one invisible code point per ASCII
 # character. A payload written in it survives copy-paste, never renders, and
@@ -392,8 +395,9 @@ def clean_text(text: str):
     "invisible_text": [decoded, ...]}) where the flagged count covers a
     zero-width or BOM character between two letters (splitting a word to dodge
     a scan) and any bidi override or isolate. A BOM at offset 0, emoji joiners,
-    RTL marks, soft hyphens, emoji flag tags and a lone variation selector are
-    counted but not flagged: they are encoding noise, not tampering. Tag
+    RTL marks, soft hyphens, control characters, emoji flag tags and a lone
+    variation selector are counted but not flagged: they are encoding noise,
+    not tampering. Tag
     character runs and variation selector runs are decoded into
     invisible_text instead, since what they spell is the payload.
     """
