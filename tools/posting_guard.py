@@ -80,6 +80,7 @@ import os
 import re
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -614,6 +615,16 @@ def _contrast(a, b) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def _escape_unclosed(markup: str) -> str:
+    """Write each `<` after the last `>` as `&lt;`, except one that opens a comment.
+
+    No tag closes there, so the text is the same once entities are decoded, but
+    the tag patterns no longer search to the end of the page for each `<`.
+    """
+    end = markup.rfind(">") + 1
+    return markup[:end] + re.sub(r"<(?!!--)", "&lt;", markup[end:])
+
+
 def clean_html(markup: str):
     """Visible text and the hidden content that was removed.
 
@@ -636,14 +647,16 @@ def clean_html(markup: str):
         hidden_parts.append(html.unescape(inner))
         return " "
 
-    markup = PRESTRIP.sub(" ", markup)
+    markup = PRESTRIP.sub(" ", _escape_unclosed(markup))
     markup = COMMENT.sub(collect, markup)
-    markup = DROP_BLOCKS.sub(collect, markup)
+    markup = DROP_BLOCKS.sub(collect, _escape_unclosed(markup))
+    markup = _escape_unclosed(markup)
 
     visible = []
     page = []  # visible and faint text in page order
     hidden_buf = []
     stack = []  # open element names, innermost last
+    open_names = Counter()  # how often each name is in the stack
     paint = []  # (text colour, background, faint, what draws the letters) in effect at each stack index
     nav_at = set()  # stack indices of open navigation elements
     hidden_at = None  # stack index of the element that started the hidden run
@@ -678,14 +691,16 @@ def clean_html(markup: str):
             hidden_parts.append(block)
 
     def pop_to(index):
-        nonlocal nav_at
+        nav_at.difference_update(range(index, len(stack)))
+        open_names.subtract(stack[index:])
         del stack[index:]
         del paint[index:]
-        nav_at = {i for i in nav_at if i < index}
         if hidden_at is not None and hidden_at >= len(stack):
             flush_hidden()
 
     def last_index(name):
+        if not open_names[name]:
+            return None
         for i in range(len(stack) - 1, -1, -1):
             if stack[i] == name:
                 return i
@@ -714,6 +729,7 @@ def clean_html(markup: str):
         elif name in CLOSES_P and stack and stack[-1] == "p":
             pop_to(len(stack) - 1)
         stack.append(name)
+        open_names[name] += 1
         idx = len(stack) - 1
         attrs = _attrs(raw_attrs)
         style = _style(attrs)

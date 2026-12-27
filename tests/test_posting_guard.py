@@ -2081,5 +2081,27 @@ class EmptyInputTests(GuardFixture):
         self.assertIn("cannot remove output: Permission denied", err)
 
 
+class SlowMarkup(GuardFixture):
+    """Time must grow in step with the page when its tags do not close or do not match."""
+
+    def test_markup_that_never_closes_or_never_matches(self):
+        pages = {
+            "unclosed style": "<style " * 4000,
+            "unclosed p": "<p " * 10000,
+            "unclosed p before a comment": "<p " * 10000 + "<!-- a -->",
+            "unclosed doctype": "<!DOCTYPE " * 40000,
+            "unclosed <?": "<?" * 60000,
+            "nested nav": "<nav>" * 20000 + "Role." + "</nav>" * 20000,
+            "closers that match nothing": "<b>" * 20000 + "Role." + "</i>" * 20000,
+        }
+        for name, page in pages.items():
+            with self.subTest(name=name):
+                t0 = time.process_time()  # CPU time: a busy test machine does not count
+                text, _ = posting_guard.guard(page, "html")
+                elapsed = time.process_time() - t0
+                self.assertLess(elapsed, 3.0, f"took {elapsed:.2f}s")
+                self.assertEqual(text, "Role." if "Role." in page else page.split("<!--")[0].strip())
+
+
 if __name__ == "__main__":
     unittest.main()
