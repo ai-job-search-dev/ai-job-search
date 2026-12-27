@@ -523,9 +523,16 @@ class HiddenContent(GuardFixture):
             ('<div aria-hidden="true" aria-hidden="false">secret-dup-aria</div>', "secret-dup-aria"),
             ('<div title="a"hidden>secret-after-quoted</div>', "secret-after-quoted"),
             ("<div title='a'/hidden>secret-slash-after-quoted</div>", "secret-slash-after-quoted"),
+            ("<div data-name=O'Brien hidden>Don't skip this.<br>secret-gt-after-apostrophe</div>", "secret-gt-after-apostrophe"),
+            ("<div== hidden>secret-tag-name-equals</div>", "secret-tag-name-equals"),
+            ("<div class=job\nhidden>secret-newline-hidden</div>", "secret-newline-hidden"),
+            ("<DIV HIDDEN>secret-upper-hidden</DIV>", "secret-upper-hidden"),
+            ('<div style="display:none" style>secret-dup-bool-style</div>', "secret-dup-bool-style"),
+            ("<div style=display:none>Don't skip this.<br>secret-unquoted-gt-style</div>", "secret-unquoted-gt-style"),
         ]
         visible_samples = [
             ("<dialog/open>Visible slash-open.</dialog>", "Visible slash-open."),
+            ("<dialog data-name=O'Brien open>We don't sponsor visas.<br>Work permit is required.</dialog>", "Work permit is required."),
             ('<dialog title="a"open>Visible quoted-then-open.</dialog>', "Visible quoted-then-open."),
             ("<dialog title='a'open>Visible squoted-then-open.</dialog>", "Visible squoted-then-open."),
             ('<dialog title=""open>Visible empty-quoted-open.</dialog>', "Visible empty-quoted-open."),

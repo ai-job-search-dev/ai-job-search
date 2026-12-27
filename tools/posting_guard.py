@@ -463,14 +463,17 @@ def _attrs(raw: str) -> dict:
     """
     out: dict = {}
     i, n = 0, len(raw)
+    # TAG stops the tag name at [\w:-], whereas HTML5 stops at whitespace, '/' or '>'.
+    while i < n and raw[i] not in _HTML_WS and raw[i] not in "/>":
+        i += 1
     while i < n:
         while i < n and (raw[i] in _HTML_WS or raw[i] == "/"):
             i += 1
-        if i >= n:
+        if i >= n or raw[i] == ">":
             break
         start = i
         i += 1  # first char belongs to the name even when it is '='
-        while i < n and raw[i] not in _HTML_WS and raw[i] not in "/=":
+        while i < n and raw[i] not in _HTML_WS and raw[i] not in "/=>":
             i += 1
         name = raw[start:i].lower()
         while i < n and raw[i] in _HTML_WS:
@@ -481,7 +484,7 @@ def _attrs(raw: str) -> dict:
         i += 1
         while i < n and raw[i] in _HTML_WS:
             i += 1
-        if i >= n:
+        if i >= n or raw[i] == ">":
             out.setdefault(name, "")
             break
         quote = raw[i]
@@ -497,7 +500,7 @@ def _attrs(raw: str) -> dict:
                 i = end + 1
         else:
             start = i
-            while i < n and raw[i] not in _HTML_WS:
+            while i < n and raw[i] not in _HTML_WS and raw[i] != ">":
                 i += 1
             value = raw[start:i]
         out.setdefault(name, value)
