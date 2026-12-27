@@ -57,8 +57,9 @@ read as text instead of replacement characters. Pass --html
 for a saved page and --text for portal CLI output, pasted or archived text;
 without either the mode is guessed from the content, which is a fallback, not
 a documented path. Output: the verdict line, a `--- findings ---` block (JSON
-with --json), then `--- text ---` and the cleaned text, or `saved=<path>` when
---out is given. A quote in the findings never contains that marker, so the first
+with --json, otherwise a list with each quote as a JSON string), then
+`--- text ---` and the cleaned text, or `saved=<path>` when --out is given. A
+quote in the findings never contains that marker, so the first
 `--- text ---` is always the real one and all that follows it is the posting.
 Exit 0 when a posting is evaluated; 1 when the input has no text
 to evaluate: the run writes no cleaned posting and removes an existing --out
