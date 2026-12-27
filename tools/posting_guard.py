@@ -146,8 +146,9 @@ BIDI = "‎‏‪‫‬‭‮⁦⁧⁨⁩"
 BIDI_TAMPER = "‭‮⁦⁧⁨⁩"  # overrides and isolates
 FORMAT = "­  "  # soft hyphen, line/paragraph separators
 # Control characters that render as nothing or that a terminal obeys (ESC,
-# backspace, C1 CSI). The ones that end a line or count as a space are not here.
-FORMAT += "".join(map(chr, (*range(0x00, 0x09), *range(0x0E, 0x1C), 0x1F, 0x7F, *range(0x80, 0x85), *range(0x86, 0xA0))))
+# backspace, C1 CSI). The ones that end a line, tab and form feed are not here.
+CONTROL = "".join(map(chr, (*range(0x00, 0x09), *range(0x0E, 0x1C), 0x1F, 0x7F, *range(0x80, 0x85), *range(0x86, 0xA0))))
+FORMAT += CONTROL
 BOM = "﻿"
 # U+E0000-U+E007F: the Unicode "tags" block, one invisible code point per ASCII
 # character. A payload written in it survives copy-paste, never renders, and
@@ -866,6 +867,12 @@ def guard(raw: str, mode: str):
         for key in ("instruction_like", "invisible_text", "homoglyph_runs"):
             findings[key] += [item for item in whole[key] if item not in findings[key]]
         findings["invisible_flagged"] = max(findings["invisible_flagged"], whole["invisible_flagged"])
+    spaced = raw.translate(dict.fromkeys(map(ord, CONTROL), " "))
+    if spaced != raw:
+        # A control character can stand inside a word or between two. The text
+        # above has it removed; read the page once more with a space instead.
+        found = guard(spaced, mode)[1]["instruction_like"]
+        findings["instruction_like"] += [item for item in found if item not in findings["instruction_like"]]
     verdict_line = verdict(findings)
     if not text and not verdict_line.startswith("posting_guard: ⚠"):
         findings["verdict"] = NO_TEXT_VERDICT
