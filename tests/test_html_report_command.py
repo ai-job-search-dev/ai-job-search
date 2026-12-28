@@ -490,6 +490,39 @@ class HtmlReportScriptTests(unittest.TestCase):
         archives[names[3]] = "- [x] Phone screen\n"
         self.assertEqual(self.past_screen([(c, r, "rejected") for c, r in names], archives), "17%")
 
+    @staticmethod
+    def yaxis_ticks(html):
+        """(y_coord, label) pairs for the over-time SVG chart's horizontal gridlines."""
+        return re.findall(
+            r"<line x1='28'[^>]*y1='([^']+)'[^>]*class='grid'/>"
+            r"<text[^>]*class='tick'[^>]*>([^<]+)</text>",
+            html,
+        )
+
+    def test_over_time_chart_ticks_are_distinct_and_aligned_with_integer_counts(self):
+        # Peak of 1: master emitted two '0' ticks (round(0.5) == 0 at y=81.0).
+        html1, _ = self.render([self.dated("2024-01-05")])
+        self.assertEqual(self.yaxis_ticks(html1), [("150.0", "0"), ("12.0", "1")])
+
+        # Odd peak of 3: middle tick must land at the bar height of its label (1 -> y=104.0),
+        # not at y=81.0 (1.5) labelled '2'.
+        rows3 = [
+            self.dated("2024-01-05", company="A"),
+            self.dated("2024-01-06", company="B"),
+            self.dated("2024-01-07", company="C"),
+            self.dated("2024-02-05", company="D"),
+        ]
+        html3, _ = self.render(rows3)
+        self.assertEqual(self.yaxis_ticks(html3), [("150.0", "0"), ("104.0", "1"), ("12.0", "3")])
+        bar_y_for_1 = re.search(
+            r"<rect x='[^']+' y='([^']+)'[^>]*><title>Feb 2024: 1</title></rect>", html3
+        ).group(1)
+        self.assertEqual(bar_y_for_1, "104.0")
+
+        # Even peak of 2: unchanged (0, 1, 2 at 150.0, 81.0, 12.0).
+        html2, _ = self.render([self.dated("2024-01-05", company="A"), self.dated("2024-01-06", company="B")])
+        self.assertEqual(self.yaxis_ticks(html2), [("150.0", "0"), ("81.0", "1"), ("12.0", "2")])
+
 
 @unittest.skipUnless(
     _HAVE_YAML,
