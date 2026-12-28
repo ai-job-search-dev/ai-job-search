@@ -686,6 +686,14 @@ class RankStateToolSpec(unittest.TestCase):
             "rule 6's expiry sweep must run through the CLI, not a manual re-read",
         )
 
+    def test_step1_and_rule6_document_past_deadline_candidates_and_sweep(self):
+        step1 = self.sections.get("Step 1: Load State", "")
+        step3 = self.sections.get("Step 3: Aggregate and Rank", "")
+        self.assertIn("`past_deadline`", step1)
+        self.assertIn("without `--all`", step1)
+        self.assertIn("`past_deadline`", step3)
+        self.assertIn("`new` and `unreachable`", step3)
+
     def test_tracker_stays_read_only(self):
         step4 = self.sections.get("Step 4: Update State", "")
         self.assertIn(
