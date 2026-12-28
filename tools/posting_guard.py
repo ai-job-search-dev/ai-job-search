@@ -865,6 +865,8 @@ def guard(raw: str, mode: str):
     else:
         text, hidden_text, hidden_blocks, page_text = raw, "", [], raw
     split = page_text != text  # low-contrast text was taken out of the page
+    decoded = [text, hidden_text]
+    spaced = [part.translate(dict.fromkeys(map(ord, CONTROL), " ")) for part in decoded]
     text, tf = clean_text(text)
     hidden_text, hidden_tf = clean_text(hidden_text)
     # Invisible characters inside hidden content count and alarm like visible
@@ -885,12 +887,12 @@ def guard(raw: str, mode: str):
             have = set(findings[key])
             findings[key] += [item for item in whole[key] if item not in have]
         findings["invisible_flagged"] = max(findings["invisible_flagged"], whole["invisible_flagged"])
-    spaced = raw.translate(dict.fromkeys(map(ord, CONTROL), " "))
-    if spaced != raw:
+    if spaced != decoded:
         # A control character can stand inside a word or between two. The text
-        # above has it removed; read the page once more with a space instead.
-        found = guard(spaced, mode)[1]["instruction_like"]
-        findings["instruction_like"] += [item for item in found if item not in findings["instruction_like"]]
+        # above has it removed; scan it once more with a space instead.
+        have = set(findings["instruction_like"])
+        found = scan(*(clean_text(part)[0] for part in spaced))["instruction_like"]
+        findings["instruction_like"] += [item for item in found if item not in have]
     verdict_line = verdict(findings)
     if not text and not verdict_line.startswith("posting_guard: ⚠"):
         findings["verdict"] = NO_TEXT_VERDICT
