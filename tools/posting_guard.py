@@ -205,9 +205,10 @@ HIDDEN_STYLE = re.compile(
 )
 # What `<` starts when it starts no tag: a comment, a doctype or XML prolog, or
 # markup a browser also reads as a comment (`<!x>`, `<?x>`, `</ x>`). Each runs
-# to the end of the page when never closed.
+# to the end of the page when never closed. `--!>` also ends a comment, and
+# `<!-->` and `<!--->` are whole ones.
 NOT_A_TAG = re.compile(
-    r"<!--(.*?)(?:-->|\Z)|<((?:!DOCTYPE|\?xml)[^>]*)(?:>|\Z)|<(?:[!?]|/(?![a-zA-Z]|\Z))([^>]*)(?:>|\Z)",
+    r"<!--(?:-?>|(.*?)(?:--!?>|\Z))|<((?:!DOCTYPE|\?xml)[^>]*)(?:>|\Z)|<(?:[!?]|/(?![a-zA-Z]|\Z))([^>]*)(?:>|\Z)",
     re.I | re.S,
 )
 LOWER_A_TO_Z = {c: c + 32 for c in range(65, 91)}  # str.lower() also turns the Kelvin sign into a `k`
@@ -222,13 +223,14 @@ ATTR_SPAN = re.compile(
 DROPPED = {"script", "style", "noscript", "svg", "template"}  # their content is never page text
 # Elements a browser reads no tags in, so a broken tag in one ends with it. In an
 # svg or math it does read tags and comments in most of them; a select is
-# treated the same way.
+# treated the same way. In a script `--!>` does not end a comment.
 RAW = {
     name: re.compile(rf"</{name}(?=[\t\n\f\r />])", re.I | re.A)
     for name in ("title", "textarea", "xmp", "iframe", "noembed", "noframes")
 }
 CLOSER_OR_COMMENT = {
-    name: re.compile(rf"</{name}(?=[\t\n\f\r />])|<!--.*?(?:-->|\Z)", re.I | re.A | re.S)
+    name: re.compile(
+        rf"</{name}(?=[\t\n\f\r />])|<!--(?:-?>|.*?(?:--{'' if name == 'script' else '!?'}>|\Z))", re.I | re.A | re.S)
     for name in (*RAW, "script", "style", "noscript")
 }
 VOID = {"br", "img", "input", "meta", "link", "hr", "wbr", "source", "area", "base", "col", "embed", "param", "track"}
@@ -822,7 +824,7 @@ def clean_html(markup: str):
     hidden_blocks = []
 
     def collect(inner):
-        hidden_parts.append(_unescape(_strip_tags(re.sub(r"<!--|-->", " ", inner))))
+        hidden_parts.append(_unescape(_strip_tags(re.sub(r"<!--|--!?>", " ", inner))))
 
     visible = []
     page = []  # visible and faint text in page order

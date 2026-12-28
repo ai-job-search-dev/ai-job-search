@@ -2224,6 +2224,30 @@ class TagBoundaries(GuardFixture):
                     self.assertEqual(len(f["instruction_like"]), 1)
                     self.assertEqual(f["invisible_chars"], {"format": 1})
 
+    def test_a_comment_ends_where_a_browser_ends_it(self):
+        for comment in ("<!-- a --!>", "<!-->", "<!--->", "<!---->", "<!----!>"):
+            with self.subTest(comment=comment):
+                text, f = self.read(f"{comment}<div hidden>x-->SECRET</div>Shown.")
+                self.assertNotIn("SECRET", text)
+                self.assertIn("SECRET", f["hidden_blocks"][0])
+                text, _ = self.read(f"{comment}Shown.<!-- b -->")
+                self.assertEqual(text, "Role.\nShown.")
+        for not_an_end in ("--! >", "-- >", "-!>"):
+            with self.subTest(not_an_end=not_an_end):
+                text, _ = self.read(f"<!--{not_an_end}SECRET-->Shown.")
+                self.assertEqual(text, "Role.\nShown.")
+
+    def test_a_comment_in_a_dropped_or_raw_element_ends_the_same_way(self):
+        for start, end in (("<svg>", "</svg>"), ("<template>", "</template>"), ("<style>", "</style>"),
+                           ("<svg><title>", "</title></svg>"), ("<math><iframe>", "</iframe></math>")):
+            for comment in ("<!-- a --!>", "<!-->", "<!--->"):
+                with self.subTest(start=start, comment=comment):
+                    text, _ = self.read(f"{start}{comment}{end}Shown.")
+                    self.assertTrue(text.endswith("Shown."), text)
+        # Not so in a script: there `--!>` leaves the nested script open.
+        text, _ = self.read("<script><!-- <script> --!></script>SECRET</script>--></script>Shown.")
+        self.assertEqual(text, "Role.\nShown.")
+
     def test_a_link_hidden_after_a_menu_is_reported(self):
         _, f = self.read("<nav>Menu</nav><a hidden href='https://example.com/x'>x</a>")
         self.assertEqual(f["hidden_urls"], ["https://example.com/x"])
@@ -2323,10 +2347,11 @@ class TagBoundaries(GuardFixture):
 
     def test_a_number_reference_with_thousands_of_digits_does_not_crash(self):
         for digits, char in (("9" * 5000, "\ufffd"), ("0" * 5000 + "65", "A")):
-            for html in (f"&#{digits};", f"<b title='&#{digits};' hidden>x</b>&#{digits};", f"<!DOCTYPE &#{digits};>&#{digits};", f"&<b>#{digits}</b>;"):
+            for html in (f"&#{digits};", f"<b title='&#{digits};' hidden>x</b>&#{digits};", f"<!DOCTYPE &#{digits};>&#{digits};"):
                 with self.subTest(html=html[:12], char=char):
                     text, _ = self.read(html)
                     self.assertEqual(text, "Role.\n" + char)
+            self.read(f"&<b>#{digits}</b>;")  # no reference in a browser, only must not crash
 
     def test_only_the_letters_a_to_z_have_a_lower_case_in_a_tag_name(self):
         for name, closer in (("lin\u212a", "lin\u212a"), ("X\u00e9", "x\u00e9")):
