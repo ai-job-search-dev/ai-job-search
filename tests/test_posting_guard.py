@@ -2243,7 +2243,7 @@ class TagBoundaries(GuardFixture):
             for comment in ("<!-- a --!>", "<!-->", "<!--->"):
                 with self.subTest(start=start, comment=comment):
                     text, _ = self.read(f"{start}{comment}{end}Shown.")
-                    self.assertTrue(text.endswith("Shown."), text)
+                    self.assertEqual(text, "Role.\nShown.")
         # Not so in a script: there `--!>` leaves the nested script open.
         text, _ = self.read("<script><!-- <script> --!></script>SECRET</script>--></script>Shown.")
         self.assertEqual(text, "Role.\nShown.")
