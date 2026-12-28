@@ -57,8 +57,11 @@ read as text instead of replacement characters. Pass --html
 for a saved page and --text for portal CLI output, pasted or archived text;
 without either the mode is guessed from the content, which is a fallback, not
 a documented path. Output: the verdict line, a `--- findings ---` block (JSON
-with --json), then `--- text ---` and the cleaned text, or `saved=<path>` when
---out is given. Exit 0 when a posting is evaluated; 1 when the input has no text
+with --json, otherwise a list with each quote as a JSON string), then
+`--- text ---` and the cleaned text, or `saved=<path>` when --out is given. A
+quote in the findings never contains that marker, so the first
+`--- text ---` is always the real one and all that follows it is the posting.
+Exit 0 when a posting is evaluated; 1 when the input has no text
 to evaluate: the run writes no cleaned posting and removes an existing --out
 file, so a cleaned posting left there by an earlier run is never read as this
 one. The verdict on exit 1 is `posting_guard: refused (no text to evaluate)`,
@@ -80,6 +83,7 @@ import os
 import re
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -488,9 +492,12 @@ def _style(attrs: dict) -> str:
 
     A browser decodes `display&#58;none` before parsing the CSS and ignores
     `/**/` inside a declaration, so both hid the content while the regex saw
-    neither. Normalise before matching.
+    neither. Normalise before matching. No comment closes after the last `*/`,
+    so the rest is left alone: searching it for each unclosed `/*` is slow.
     """
-    return CSS_COMMENT.sub("", html.unescape(attrs.get("style", "")))
+    style = html.unescape(attrs.get("style", ""))
+    end = style.rfind("*/") + 2 if "*/" in style else 0
+    return CSS_COMMENT.sub("", style[:end]) + style[end:]
 
 
 # Elements the browser's own stylesheet hides unless an attribute opens them
@@ -619,6 +626,16 @@ def _contrast(a, b) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def _escape_unclosed(markup: str) -> str:
+    """Write each `<` after the last `>` as `&lt;`, except one that opens a comment.
+
+    No tag closes there, so the text is the same once entities are decoded, but
+    the tag patterns no longer search to the end of the page for each `<`.
+    """
+    end = markup.rfind(">") + 1
+    return markup[:end] + re.sub(r"<(?!!--)", "&lt;", markup[end:])
+
+
 def clean_html(markup: str):
     """Visible text and the hidden content that was removed.
 
@@ -641,14 +658,16 @@ def clean_html(markup: str):
         hidden_parts.append(html.unescape(inner))
         return " "
 
-    markup = PRESTRIP.sub(" ", markup)
+    markup = PRESTRIP.sub(" ", _escape_unclosed(markup))
     markup = COMMENT.sub(collect, markup)
-    markup = DROP_BLOCKS.sub(collect, markup)
+    markup = DROP_BLOCKS.sub(collect, _escape_unclosed(markup))
+    markup = _escape_unclosed(markup)
 
     visible = []
     page = []  # visible and faint text in page order
     hidden_buf = []
     stack = []  # open element names, innermost last
+    open_names = Counter()  # how often each name is in the stack
     paint = []  # (text colour, background, faint, what draws the letters) in effect at each stack index
     nav_at = set()  # stack indices of open navigation elements
     hidden_at = None  # stack index of the element that started the hidden run
@@ -683,14 +702,16 @@ def clean_html(markup: str):
             hidden_parts.append(block)
 
     def pop_to(index):
-        nonlocal nav_at
+        nav_at.difference_update(range(index, len(stack)))
+        open_names.subtract(stack[index:])
         del stack[index:]
         del paint[index:]
-        nav_at = {i for i in nav_at if i < index}
         if hidden_at is not None and hidden_at >= len(stack):
             flush_hidden()
 
     def last_index(name):
+        if not open_names[name]:
+            return None
         for i in range(len(stack) - 1, -1, -1):
             if stack[i] == name:
                 return i
@@ -719,6 +740,7 @@ def clean_html(markup: str):
         elif name in CLOSES_P and stack and stack[-1] == "p":
             pop_to(len(stack) - 1)
         stack.append(name)
+        open_names[name] += 1
         idx = len(stack) - 1
         attrs = _attrs(raw_attrs)
         style = _style(attrs)
@@ -781,14 +803,9 @@ def scan(visible: str, hidden: str) -> dict:
         if match:
             seen.add(stripped)
             instruction_like.append(_excerpt(stripped, match.start()))
-    hidden_urls = []
-    for url in URL.findall(hidden):
-        if url not in hidden_urls:
-            hidden_urls.append(url)
-    homoglyphs = []
-    for word in WORD.findall(visible + "\n" + hidden):
-        if LATIN.search(word) and CONFUSABLE.search(word) and word not in homoglyphs:
-            homoglyphs.append(word)
+    hidden_urls = list(dict.fromkeys(URL.findall(hidden)))
+    words = dict.fromkeys(WORD.findall(visible + "\n" + hidden))
+    homoglyphs = [word for word in words if LATIN.search(word) and CONFUSABLE.search(word)]
     return {
         "instruction_like": instruction_like,
         "hidden_urls": hidden_urls,
@@ -865,7 +882,8 @@ def guard(raw: str, mode: str):
         # Whatever else was flagged, add what the page in order shows.
         whole = guard(page_text, "text")[1]
         for key in ("instruction_like", "invisible_text", "homoglyph_runs"):
-            findings[key] += [item for item in whole[key] if item not in findings[key]]
+            have = set(findings[key])
+            findings[key] += [item for item in whole[key] if item not in have]
         findings["invisible_flagged"] = max(findings["invisible_flagged"], whole["invisible_flagged"])
     spaced = raw.translate(dict.fromkeys(map(ord, CONTROL), " "))
     if spaced != raw:
@@ -881,12 +899,29 @@ def guard(raw: str, mode: str):
     return text, findings
 
 
+TEXT_MARKER = "--- text ---"
+
+
+def _quote(value, **options) -> str:
+    """`value` as JSON that never contains the marker that opens the text section.
+
+    Findings quote the posting, so a hidden block can hold that marker and
+    pass its next lines off as the cleaned text. JSON writes a newline in a
+    quote as `\\n`, and `\\u002d` reads back as the same `-`. Only the start of
+    the marker is replaced, because two markers can share their dashes
+    (`--- text --- text ---`) and replacing whole ones would miss the second.
+    U+0085 is escaped too: JSON leaves it, and some readers break the line there.
+    """
+    quoted = json.dumps(value, ensure_ascii=False, **options)
+    return quoted.replace("--- text", "\\u002d-- text").replace("\x85", "\\u0085")
+
+
 def _plain_findings(findings: dict) -> str:
     lines = []
     for key in ("hidden_blocks", "instruction_like", "invisible_text", "hidden_urls", "homoglyph_runs"):
         items = findings[key]
         lines.append(f"{key} ({len(items)}):")
-        lines.extend(f'  - "{item}"' for item in items)
+        lines.extend(f"  - {_quote(item)}" for item in items)
     lines.append("invisible_chars: " + (", ".join(f"{k}={v}" for k, v in findings["invisible_chars"].items()) or "none"))
     lines.append(f"invisible_flagged: {findings['invisible_flagged']}")
     lines.append(f"visible_url_count: {findings['visible_url_count']}")
@@ -968,7 +1003,7 @@ def main(argv=None) -> int:
     cleaned, findings = guard(raw, args.mode)
     print(findings["verdict"])
     print("--- findings ---")
-    print(json.dumps(findings, ensure_ascii=False, indent=2) if args.json else _plain_findings(findings))
+    print(_quote(findings, indent=2) if args.json else _plain_findings(findings))
     # No cleaned text means nothing to evaluate, whatever the verdict says: a
     # page whose only content is flagged hidden text keeps its ⚠ verdict (the
     # alarm is for the user) but exits 1 like a refusal, so a caller can branch
@@ -996,7 +1031,7 @@ def main(argv=None) -> int:
                 print(f"posting_guard: cannot remove output: {exc}", file=sys.stderr)
                 return 2
     else:
-        print("--- text ---")
+        print(TEXT_MARKER)
         print(cleaned)
     return 1 if no_text else 0
 
