@@ -19,7 +19,7 @@ evaluates anything:
     and reported as excerpts under `hidden_blocks`. Comments and
     script/style/noscript/svg/template blocks are removed and scanned too but
     not listed (every page has them);
-  * invisible characters (zero-width, bidi controls, soft hyphen, BOM) -
+  * invisible characters (zero-width, bidi and other controls, soft hyphen, BOM) -
     removed and counted; the ones that indicate tampering (a zero-width
     character inside a word, a bidi override or isolate) are flagged;
   * Unicode tag characters (U+E0000-U+E007F) - a second alphabet that renders
@@ -149,6 +149,10 @@ ZERO_WIDTH = "​‌‍⁠⁡⁢⁣⁤"
 BIDI = "‎‏‪‫‬‭‮⁦⁧⁨⁩"
 BIDI_TAMPER = "‭‮⁦⁧⁨⁩"  # overrides and isolates
 FORMAT = "­  "  # soft hyphen, line/paragraph separators
+# Control characters that render as nothing or that a terminal obeys (ESC,
+# backspace, C1 CSI). The ones that end a line, tab and form feed are not here.
+CONTROL = "".join(map(chr, (*range(0x00, 0x09), *range(0x0E, 0x1C), 0x1F, 0x7F, *range(0x80, 0x85), *range(0x86, 0xA0))))
+FORMAT += CONTROL
 BOM = "﻿"
 # U+E0000-U+E007F: the Unicode "tags" block, one invisible code point per ASCII
 # character. A payload written in it survives copy-paste, never renders, and
@@ -396,8 +400,9 @@ def clean_text(text: str):
     "invisible_text": [decoded, ...]}) where the flagged count covers a
     zero-width or BOM character between two letters (splitting a word to dodge
     a scan) and any bidi override or isolate. A BOM at offset 0, emoji joiners,
-    RTL marks, soft hyphens, emoji flag tags and a lone variation selector are
-    counted but not flagged: they are encoding noise, not tampering. Tag
+    RTL marks, soft hyphens, control characters, emoji flag tags and a lone
+    variation selector are counted but not flagged: they are encoding noise,
+    not tampering. Tag
     character runs and variation selector runs are decoded into
     invisible_text instead, since what they spell is the payload.
     """
@@ -860,6 +865,8 @@ def guard(raw: str, mode: str):
     else:
         text, hidden_text, hidden_blocks, page_text = raw, "", [], raw
     split = page_text != text  # low-contrast text was taken out of the page
+    decoded = [text, hidden_text]
+    spaced = [part.translate(dict.fromkeys(map(ord, CONTROL), " ")) for part in decoded]
     text, tf = clean_text(text)
     hidden_text, hidden_tf = clean_text(hidden_text)
     # Invisible characters inside hidden content count and alarm like visible
@@ -880,6 +887,12 @@ def guard(raw: str, mode: str):
             have = set(findings[key])
             findings[key] += [item for item in whole[key] if item not in have]
         findings["invisible_flagged"] = max(findings["invisible_flagged"], whole["invisible_flagged"])
+    if spaced != decoded:
+        # A control character can stand inside a word or between two. The text
+        # above has it removed; scan it once more with a space instead.
+        have = set(findings["instruction_like"])
+        found = scan(*(clean_text(part)[0] for part in spaced))["instruction_like"]
+        findings["instruction_like"] += [item for item in found if item not in have]
     verdict_line = verdict(findings)
     if not text and not verdict_line.startswith("posting_guard: ⚠"):
         findings["verdict"] = NO_TEXT_VERDICT
