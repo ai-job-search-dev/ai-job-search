@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from tests._state_repo import make_state_repo
+
 try:
     import yaml  # noqa: F401 - only probing availability for the lint integration test
     _HAVE_YAML = True
@@ -22,7 +24,6 @@ except ImportError:
 REPO = Path(__file__).resolve().parent.parent
 SKILL = REPO / ".claude" / "skills" / "upskill" / "SKILL.md"
 SCRAPER = REPO / ".claude" / "skills" / "job-scraper" / "SKILL.md"
-RANK_STATE = REPO / "tools" / "rank_state.py"
 
 
 def _sections(text: str) -> dict[str, str]:
@@ -65,7 +66,8 @@ class UpskillSkillSpec(unittest.TestCase):
         learning plan. Drive the real write path to show the entry exists,
         then require Step 2 to drop it."""
         with TemporaryDirectory() as tmp:
-            state, results = Path(tmp) / "seen_jobs.json", Path(tmp) / "results.json"
+            repo = make_state_repo(Path(tmp) / "repo")
+            state, results = repo / "job_scraper" / "seen_jobs.json", repo / "results.json"
             state.write_text(
                 json.dumps({"seen": {
                     "acme_data-engineer": {
@@ -96,7 +98,7 @@ class UpskillSkillSpec(unittest.TestCase):
                 encoding="utf-8",
             )
             proc = subprocess.run(
-                [sys.executable, str(RANK_STATE), "apply", "--state", str(state),
+                [sys.executable, str(repo / "tools" / "rank_state.py"), "apply", "--state", str(state),
                  "--results", str(results), "--today", "2026-09-03"],
                 capture_output=True, text=True, encoding="utf-8",
             )

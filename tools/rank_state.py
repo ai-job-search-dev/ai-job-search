@@ -33,8 +33,10 @@ Usage:
   python3 tools/rank_state.py sweep [--write] [--exclude KEY,KEY]
   python3 tools/rank_state.py apply --results results.json [--dry-run] [--now ISO-DATETIME]
 
-Both subcommands print JSON on stdout. Exit 0 on success, 1 on a usage or
-state error, or on `apply` when any result could not be written.
+Both subcommands print JSON on stdout. Exit 0 on success, 1 when a file
+it needs cannot be used, or on `apply` when any result could not be written, 2
+on a usage error or a --state path that may not be written (see
+check_state_target).
 """
 
 import argparse
@@ -96,6 +98,25 @@ def load_state(path: Path) -> tuple[dict, dict]:
         if not isinstance(value, dict):
             sys.exit(f"{path}: entry is not an object: {key}")
     return doc, seen
+
+
+def check_state_target(path: Path) -> str | None:
+    """Return why a state file may not be written at `path`, or None if it may.
+
+    `.claude/settings.json` pre-approves this tool and job_key.py with any
+    arguments, so where they may write is part of that permission: a .json file
+    inside the repo's job_scraper/, the folder the history lives in. Reading is
+    not limited.
+    """
+    if path.suffix != ".json":
+        return "must name a .json file"
+    if path.is_symlink():
+        return "must not be a symlink"
+    try:
+        inside = path.resolve().parent.is_relative_to(STATE.parent.resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    return None if inside else "must be inside this repo's job_scraper/"
 
 
 def save_state(path: Path, doc: dict) -> None:
@@ -722,6 +743,10 @@ def main() -> int:
     app.set_defaults(func=cmd_apply)
 
     args = ap.parse_args()
+    if (args.command == "apply" and not args.dry_run) or (args.command == "sweep" and args.write):
+        reason = check_state_target(args.state)
+        if reason:
+            ap.error(f"cannot write --state {args.state}: it {reason}")
     return args.func(args)
 
 
