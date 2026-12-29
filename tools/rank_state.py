@@ -411,7 +411,7 @@ def cmd_sweep(args) -> int:
             "deadline": raw,
         }
         if parsed < today:
-            expired.append(row)
+            expired.append({**row, "previous_status": status})
         elif is_ranked and (parsed - today).days <= URGENT_DAYS:
             closing.append(row)
 
@@ -427,10 +427,10 @@ def cmd_sweep(args) -> int:
         json.dumps(
             {
                 "swept": checked,
-                "newly_expired": expired,
                 "closing_soon": sorted(closing, key=lambda r: r["deadline"]),
                 "unparseable_deadlines": unparseable,
                 "written": bool(args.write and expired),
+                "newly_expired": expired,
             },
             indent=2,
             ensure_ascii=False,

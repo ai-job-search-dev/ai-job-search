@@ -434,11 +434,14 @@ class Sweep(RankStateCase):
 
     def test_only_ranked_entries_are_swept_and_excluded_keys_are_skipped(self):
         # sweep retires past-deadline new/unreachable entries alongside ranked
-        # ones (clearing retry history on unreachable), while keeping swept,
-        # closing_soon and unparseable_deadlines scoped to ranked entries only.
+        # ones (clearing retry history on unreachable and recording each row's
+        # previous_status), while keeping swept, closing_soon and
+        # unparseable_deadlines scoped to ranked entries only.
         self.write_state(
             {
                 "new_past": entry(status="new", deadline="2026-09-01"),
+                "new_today": entry(status="new", deadline=TODAY),
+                "new_excluded": entry(status="new", deadline="2026-09-01"),
                 "unreach_past": entry(
                     status="unreachable",
                     deadline="2026-09-02",
@@ -453,13 +456,18 @@ class Sweep(RankStateCase):
                 "other": entry(status="ranked", deadline="2026-09-01"),
             }
         )
-        out = self.run_tool("sweep", "--write", "--exclude", "rescored")
-        self.assertEqual(sorted(r["key"] for r in out["newly_expired"]), ["new_past", "other", "unreach_past"])
+        out = self.run_tool("sweep", "--write", "--exclude", "rescored,new_excluded")
+        self.assertEqual(
+            {r["key"]: r["previous_status"] for r in out["newly_expired"]},
+            {"new_past": "new", "unreach_past": "unreachable", "other": "ranked"},
+        )
         self.assertEqual(out["swept"], 1, "swept counts ranked entries only")
         self.assertEqual(out["closing_soon"], [], "new entries do not enter closing_soon")
         self.assertEqual(out["unparseable_deadlines"], [], "new entries do not enter unparseable_deadlines")
         state = self.read_state()
         self.assertEqual(state["new_past"]["status"], "expired")
+        self.assertEqual(state["new_today"]["status"], "new", "a new job due today stays new")
+        self.assertEqual(state["new_excluded"]["status"], "new", "a new job in --exclude is left alone")
         self.assertEqual(state["unreach_past"]["status"], "expired")
         for field in ("fetch_attempts", "first_unreachable", "last_fetch_error", "expired_reason"):
             self.assertNotIn(field, state["unreach_past"])
@@ -468,6 +476,28 @@ class Sweep(RankStateCase):
         self.assertEqual(state["skipped_past"]["status"], "skipped")
         self.assertEqual(state["rescored"]["status"], "ranked")
         self.assertEqual(state["other"]["status"], "expired")
+
+    def test_sweep_prints_closing_soon_and_unparseable_before_newly_expired(self):
+        # A first sweep over an old list can retire hundreds of entries at once;
+        # closing_soon and unparseable_deadlines must come before newly_expired
+        # so they are not buried at the end of a long output.
+        self.write_state(
+            {
+                "past": entry(status="new", deadline="2026-09-01"),
+                "soon": entry(status="ranked", deadline="2026-09-07"),
+                "bad": entry(status="ranked", deadline="ASAP", portal="jobindex-search"),
+            }
+        )
+        proc = subprocess.run(
+            [sys.executable, str(TOOL), "sweep", "--state", str(self.state), "--today", TODAY],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        keys = list(json.loads(proc.stdout).keys())
+        self.assertLess(keys.index("closing_soon"), keys.index("newly_expired"))
+        self.assertLess(keys.index("unparseable_deadlines"), keys.index("newly_expired"))
+        self.assertLess(proc.stdout.index('"closing_soon"'), proc.stdout.index('"newly_expired"'))
+        self.assertLess(proc.stdout.index('"unparseable_deadlines"'), proc.stdout.index('"newly_expired"'))
 
     def test_excluded_keys_tolerate_spaces_after_commas(self):
         self.write_state(
