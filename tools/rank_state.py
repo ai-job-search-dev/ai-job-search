@@ -332,8 +332,9 @@ def cmd_candidates(args) -> int:
     rows = tracker_rows(args.tracker)
     excluded = pairs_from_rows(rows)
     prior_by_company = latest_by_company(rows)
+    today = args.today
 
-    selected, skipped_tracker = [], 0
+    selected, past_deadline, skipped_tracker = [], [], 0
     for key, entry in seen.items():
         status = entry.get("status")
         if args.all:
@@ -344,6 +345,15 @@ def cmd_candidates(args) -> int:
         if (norm(entry.get("company")), norm(entry.get("title"))) in excluded:
             skipped_tracker += 1
             continue
+        # Without --all, leave out new/unreachable entries whose stored ISO
+        # deadline has already passed so they do not consume --limit slots or
+        # fetches; missing or unparseable deadlines stay eligible, and --all
+        # keeps them so extended deadlines can still be re-checked.
+        if not args.all:
+            parsed = parse_iso(entry.get("deadline"))
+            if parsed is not None and parsed < today:
+                past_deadline.append(key)
+                continue
         if args.focus:
             haystack = " ".join(
                 [str(entry.get("title") or ""), str(entry.get("company") or "")]
@@ -381,6 +391,7 @@ def cmd_candidates(args) -> int:
                 "selected": selected,
                 "deferred": max(0, eligible - len(selected)),
                 "excluded_by_tracker": skipped_tracker,
+                "past_deadline": past_deadline,
                 "total_entries": len(seen),
             },
             indent=2,
@@ -399,15 +410,19 @@ def cmd_sweep(args) -> int:
 
     expired, closing, unparseable, checked = [], [], [], 0
     for key, entry in seen.items():
-        if entry.get("status") != "ranked" or key in exclude:
+        status = entry.get("status")
+        if status not in ("ranked", "new", "unreachable") or key in exclude:
             continue
-        checked += 1
+        is_ranked = status == "ranked"
+        if is_ranked:
+            checked += 1
         raw = entry.get("deadline")
         if raw in (None, ""):
             continue
         parsed = parse_iso(raw)
         if parsed is None:
-            unparseable.append({"key": key, "portal": entry.get("portal"), "deadline": raw})
+            if is_ranked:
+                unparseable.append({"key": key, "portal": entry.get("portal"), "deadline": raw})
             continue
         row = {
             "key": key,
@@ -417,23 +432,26 @@ def cmd_sweep(args) -> int:
             "deadline": raw,
         }
         if parsed < today:
-            expired.append(row)
-        elif (parsed - today).days <= URGENT_DAYS:
+            expired.append({**row, "previous_status": status})
+        elif is_ranked and (parsed - today).days <= URGENT_DAYS:
             closing.append(row)
 
     if args.write and expired:
         for row in expired:
-            seen[row["key"]]["status"] = "expired"
+            entry = seen[row["key"]]
+            entry["status"] = "expired"
+            for field in (*RETRY_FIELDS, "expired_reason"):
+                entry.pop(field, None)
         save_state(args.state, doc)
 
     print(
         json.dumps(
             {
                 "swept": checked,
-                "newly_expired": expired,
                 "closing_soon": sorted(closing, key=lambda r: r["deadline"]),
                 "unparseable_deadlines": unparseable,
                 "written": bool(args.write and expired),
+                "newly_expired": expired,
             },
             indent=2,
             ensure_ascii=False,

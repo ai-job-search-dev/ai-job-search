@@ -340,6 +340,49 @@ class Candidates(RankStateCase):
         out = self.run_tool("candidates", "--all", "--tracker", str(self.tmp / "n.csv"))
         self.assertEqual(sorted(row["key"] for row in out["selected"]), ["a", "b", "d"])
 
+    def test_past_deadline_new_and_unreachable_are_left_out_unless_all(self):
+        # Without --all, past-deadline new/unreachable entries must not consume
+        # --limit slots or displace live jobs; missing, unparseable, and today's
+        # deadlines stay eligible, and --all still revives past-deadline entries.
+        self.write_state(
+            {
+                "new_past": entry(status="new", fit="high", deadline="2026-09-02"),
+                "unreach_past": entry(status="unreachable", fit="high", deadline="2026-09-01"),
+                "due_today": entry(status="new", fit="medium", deadline=TODAY),
+                "live": entry(status="new", fit="medium", deadline="2026-09-20"),
+                "no_deadline": entry(status="new", fit="low", deadline=None),
+                "bad_deadline": entry(status="new", fit="low", deadline="ASAP"),
+                "ranked_past": entry(status="ranked", deadline="2026-09-01"),
+            }
+        )
+        tracker = str(self.tmp / "none.csv")
+        out = self.run_tool("candidates", "--limit", "2", "--tracker", tracker)
+        self.assertEqual([row["key"] for row in out["selected"]], ["due_today", "live"])
+        self.assertEqual(out["eligible"], 4)
+        self.assertEqual(out["deferred"], 2)
+        self.assertEqual(out["past_deadline"], ["new_past", "unreach_past"])
+
+        out_all_live = self.run_tool("candidates", "--limit", "0", "--tracker", tracker)
+        self.assertEqual(
+            [row["key"] for row in out_all_live["selected"]],
+            ["due_today", "live", "no_deadline", "bad_deadline"],
+        )
+
+        out_all = self.run_tool("candidates", "--all", "--limit", "0", "--tracker", tracker)
+        self.assertEqual(out_all["past_deadline"], [])
+        self.assertEqual(
+            set(row["key"] for row in out_all["selected"]),
+            {"new_past", "unreach_past", "due_today", "live", "no_deadline", "bad_deadline", "ranked_past"},
+        )
+
+    def test_past_deadline_entry_in_tracker_counts_as_excluded_by_tracker(self):
+        self.write_state({"a": entry(company="Acme", title="SOC Analyst", status="new", deadline="2026-09-01")})
+        tracker = self.write_tracker(("2026-08-01", "Acme", "SOC Analyst", "applied"))
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        self.assertEqual(out["selected"], [])
+        self.assertEqual(out["excluded_by_tracker"], 1)
+        self.assertEqual(out["past_deadline"], [])
+
     def test_missing_state_file_exits_nonzero(self):
         proc = subprocess.run(
             [sys.executable, str(self.tool), "candidates", "--state", str(self.tmp / "nope.json"),
@@ -391,17 +434,64 @@ class Sweep(RankStateCase):
         self.assertTrue(all(e["status"] == "ranked" for e in self.read_state().values()))
 
     def test_only_ranked_entries_are_swept_and_excluded_keys_are_skipped(self):
+        # sweep retires past-deadline new/unreachable entries alongside ranked
+        # ones (clearing retry history on unreachable and recording each row's
+        # previous_status), while keeping swept, closing_soon and
+        # unparseable_deadlines scoped to ranked entries only.
         self.write_state(
             {
                 "new_past": entry(status="new", deadline="2026-09-01"),
+                "new_today": entry(status="new", deadline=TODAY),
+                "new_excluded": entry(status="new", deadline="2026-09-01"),
+                "unreach_past": entry(
+                    status="unreachable",
+                    deadline="2026-09-02",
+                    fetch_attempts=1,
+                    first_unreachable="2026-09-01T09:00:00Z",
+                    last_fetch_error="timeout",
+                ),
+                "new_soon": entry(status="new", deadline="2026-09-07"),
+                "new_asap": entry(status="new", deadline="ASAP", portal="jobindex-search"),
+                "skipped_past": entry(status="skipped", deadline="2026-09-01"),
                 "rescored": entry(status="ranked", deadline="2026-09-01"),
                 "other": entry(status="ranked", deadline="2026-09-01"),
             }
         )
-        out = self.run_tool("sweep", "--write", "--exclude", "rescored")
-        self.assertEqual([r["key"] for r in out["newly_expired"]], ["other"])
-        self.assertEqual(out["swept"], 1)
-        self.assertEqual(self.read_state()["new_past"]["status"], "new")
+        out = self.run_tool("sweep", "--write", "--exclude", "rescored,new_excluded")
+        self.assertEqual(
+            {r["key"]: r["previous_status"] for r in out["newly_expired"]},
+            {"new_past": "new", "unreach_past": "unreachable", "other": "ranked"},
+        )
+        self.assertEqual(out["swept"], 1, "swept counts ranked entries only")
+        self.assertEqual(out["closing_soon"], [], "new entries do not enter closing_soon")
+        self.assertEqual(out["unparseable_deadlines"], [], "new entries do not enter unparseable_deadlines")
+        state = self.read_state()
+        self.assertEqual(state["new_past"]["status"], "expired")
+        self.assertEqual(state["new_today"]["status"], "new", "a new job due today stays new")
+        self.assertEqual(state["new_excluded"]["status"], "new", "a new job in --exclude is left alone")
+        self.assertEqual(state["unreach_past"]["status"], "expired")
+        for field in ("fetch_attempts", "first_unreachable", "last_fetch_error", "expired_reason"):
+            self.assertNotIn(field, state["unreach_past"])
+        self.assertEqual(state["new_soon"]["status"], "new")
+        self.assertEqual(state["new_asap"]["status"], "new")
+        self.assertEqual(state["skipped_past"]["status"], "skipped")
+        self.assertEqual(state["rescored"]["status"], "ranked")
+        self.assertEqual(state["other"]["status"], "expired")
+
+    def test_sweep_prints_closing_soon_and_unparseable_before_newly_expired(self):
+        # A first sweep over an old list can retire hundreds of entries at once;
+        # closing_soon and unparseable_deadlines must come before newly_expired
+        # so they are not buried at the end of a long output.
+        self.write_state(
+            {
+                "past": entry(status="new", deadline="2026-09-01"),
+                "soon": entry(status="ranked", deadline="2026-09-07"),
+                "bad": entry(status="ranked", deadline="ASAP", portal="jobindex-search"),
+            }
+        )
+        keys = list(self.run_tool("sweep"))
+        self.assertLess(keys.index("closing_soon"), keys.index("newly_expired"))
+        self.assertLess(keys.index("unparseable_deadlines"), keys.index("newly_expired"))
 
     def test_excluded_keys_tolerate_spaces_after_commas(self):
         self.write_state(
@@ -579,10 +669,15 @@ class Apply(RankStateCase):
                 if status != "new":
                     original.update(rank_score=61, rank_date="2026-08-31", strengths=["stored strength"])
                 self.write_state({"a": original})
-                args = ["candidates", "--tracker", str(self.tmp / "none.csv")]
-                if status != "new":
-                    args.append("--all")
-                selected = self.run_tool(*args)["selected"]
+                tracker = str(self.tmp / "none.csv")
+                if status == "new":
+                    # Without --all, candidates leaves a past-deadline new entry out.
+                    skipped = self.run_tool("candidates", "--tracker", tracker)
+                    self.assertEqual(skipped["selected"], [])
+                    self.assertEqual(skipped["past_deadline"], ["a"])
+                # With --all, past-deadline entries can still be re-fetched, and
+                # apply keeps them out of the shortlist if no fresher deadline arrives.
+                selected = self.run_tool("candidates", "--all", "--tracker", tracker)["selected"]
                 self.assertEqual([row["key"] for row in selected], ["a"])
                 result = {"key": "a", "status": "scored", "deadline": None,
                           "scores": {dimension: 80 for dimension in ("technical", "experience", "behavioral", "career")},
