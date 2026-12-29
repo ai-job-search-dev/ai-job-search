@@ -713,7 +713,8 @@ class RankStateToolSpec(unittest.TestCase):
         text = COMMAND.read_text(encoding="utf-8")
         sections = _sections(text)
         advice = "`/rank --all <company>`"
-        empty_branch = sections["Step 1: Load State"].partition("If it reports no candidates")[2]
+        step1 = sections["Step 1: Load State"]
+        empty_branch = step1.partition("If it reports no candidates")[2].partition("Then read")[0]
         self.assertIn(advice, empty_branch, "the 'Nothing new to rank' summary must name the company")
         report = sections["Job Ranking - YYYY-MM-DD"]
         template = report.partition("### Retired before scoring")[2].partition("\n- ")[0]
@@ -722,7 +723,10 @@ class RankStateToolSpec(unittest.TestCase):
         self.assertIn(advice, rule, "the presentation rule must name the company")
         # The advice only works because --focus also matches the company, so
         # Step 0 must say so (the tool's own --focus help already does).
-        self.assertIn("title, company", sections["Step 0: Parse Input"])
+        self.assertIn(
+            "whose title, company or stored fit-notes match the focus",
+            sections["Step 0: Parse Input"],
+        )
 
     def test_step4_sweep_sentence_covers_unscored_entries(self):
         # Since #1014 the sweep also reads stored deadlines of `new` and
