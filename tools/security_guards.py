@@ -1010,7 +1010,12 @@ def check_subdirectory_gitignores() -> None:
 
 
 def _portal_manifests() -> list[Path]:
-    return [p for p in ROOT.glob(".agents/**/package.json") if "node_modules" not in p.parts]
+    """Names compare case-insensitively, as in check_lockfiles."""
+    return [
+        p
+        for p in ROOT.glob(".agents/**/*")
+        if p.name.casefold() == "package.json" and "node_modules" not in p.relative_to(ROOT).parts
+    ]
 
 
 def check_package_manifests() -> None:
@@ -1117,19 +1122,17 @@ def check_lockfiles() -> None:
 
 def check_root_workspaces() -> None:
     """With `workspaces` in a root package.json, `bun install` in a portal can use the root lockfile."""
-    manifest = ROOT / "package.json"
-    if not manifest.exists():
-        return
-    try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        errors.append(f"package.json: unreadable or invalid JSON: {exc}")
-        return
-    if isinstance(data, dict) and "workspaces" in data:
-        errors.append(
-            "package.json: workspaces is forbidden at the repo root - it can make `bun install` in a "
-            "portal use the root lockfile, which this guard never reads."
-        )
+    for manifest in sorted(p for p in ROOT.iterdir() if p.name.casefold() == "package.json"):
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{manifest.name}: unreadable or invalid JSON: {exc}")
+            continue
+        if isinstance(data, dict) and "workspaces" in data:
+            errors.append(
+                f"{manifest.name}: workspaces is forbidden at the repo root - it can make `bun install` in a "
+                "portal use the root lockfile, which this guard never reads."
+            )
 
 
 def check_install_config_files() -> None:

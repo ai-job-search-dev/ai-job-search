@@ -1603,6 +1603,28 @@ class ManifestGuardTests(GuardRepoFixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn("workspaces", result.stdout)
 
+    def test_root_workspaces_in_another_letter_case_fails(self):
+        self.write_manifest({"workspaces": [".agents/skills/*/cli"]}, path=self.root / "PACKAGE.JSON")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("PACKAGE.JSON: workspaces is forbidden", result.stdout)
+
+    def test_portal_manifest_in_another_letter_case_is_checked(self):
+        self.manifest.unlink()
+        self.write_manifest({"scripts": {"postinstall": "echo test"}}, path=self.manifest.with_name("Package.json"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("lifecycle script(s) ['postinstall']", result.stdout)
+
+    def test_checkout_below_a_node_modules_folder_is_checked(self):
+        self.write_manifest({"scripts": {"postinstall": "echo test"}})
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "node_modules" / "repo"
+            shutil.copytree(self.root, root)
+            result = run_guards(root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("lifecycle script(s) ['postinstall']", result.stdout)
+
     def test_root_manifest_without_workspaces_passes(self):
         self.write_manifest({"scripts": {"prepare": "echo test"}}, path=self.root / "package.json")
         result = run_guards(self.root)
@@ -1711,6 +1733,8 @@ class LockfileGuardTests(GuardRepoFixture):
             "registry url": ["zod@4.6.7", "https://registry.example/zod.tgz", {}, "sha512-abc=="],
             "tarball": ["zod@https://registry.example/zod.tgz", {}, "sha512-abc=="],
             "git": ["zod@github:example/zod#abc", {}, "example-zod-abc"],
+            "url as version": ["zod@https://registry.example/zod.tgz", "", {}, "sha512-abc=="],
+            "git repo as version": ["zod@github:example/zod#abc", "", {}, "sha512-abc=="],
             "alias": ["other@4.6.7", "", {}, "sha512-abc=="],
             "no integrity": ["zod@4.6.7", "", {}, ""],
             "malformed metadata": ["zod@4.6.7", "", "x", "sha512-abc=="],
