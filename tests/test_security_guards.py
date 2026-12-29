@@ -1797,6 +1797,47 @@ class LockfileGuardTests(GuardRepoFixture):
                     self.assertIn(f"{folder}/{name}", result.stdout)
                     self.assertIn(needle, result.stdout)
 
+    def test_symlink_under_agents_fails(self):
+        target = self.root / "docs" / "example"
+        target.mkdir(parents=True)
+        self.write_manifest({"scripts": {"postinstall": "echo test"}}, path=target / "package.json")
+        (target / "file").touch()
+        for name in ("example", "example/file", "missing"):
+            with self.subTest(target=name):
+                link = self.manifest.parent.parent / "linked"
+                try:
+                    os.symlink(os.path.join("..", "..", "..", "docs", name), link, target_is_directory=True)
+                except OSError:
+                    self.skipTest("symlinks are unavailable on this platform")
+                result = run_guards(self.root)
+                link.unlink()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("example-search/linked: a symlink", result.stdout.replace("\\", "/"))
+
+    def test_symlinked_agents_folder_fails(self):
+        (self.root / ".agents").rename(self.root / "Docs")
+        for target in ("Docs", "missing"):
+            with self.subTest(target=target):
+                link = self.root / ".agents"
+                try:
+                    os.symlink(target, link, target_is_directory=True)
+                except OSError:
+                    self.skipTest("symlinks are unavailable on this platform")
+                result = run_guards(self.root)
+                link.unlink()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(".agents: a symlink", result.stdout)
+
+    def test_symlinks_inside_node_modules_are_ignored(self):
+        modules = self.manifest.parent / "node_modules"
+        (modules / ".bun" / "zod").mkdir(parents=True)
+        try:
+            os.symlink(os.path.join(".bun", "zod"), modules / "zod", target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks are unavailable on this platform")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_lockfiles_inside_node_modules_are_ignored(self):
         lockfile = self.manifest.parent / "node_modules" / "some-dep" / "yarn.lock"
         lockfile.parent.mkdir(parents=True)

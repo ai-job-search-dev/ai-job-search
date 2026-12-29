@@ -42,7 +42,7 @@ Checks:
    code execution smuggled into `bun install`, a registry swap, and a root
    bunfig.toml whose `preload` would run before every portal CLI. Every
    package in a bun.lock under .agents must be a plain npm registry version,
-   and no other lockfile or pnpm-workspace.yaml may sit there.
+   and no other lockfile, pnpm-workspace.yaml or symlink may sit there.
    Catches a lockfile that swaps a package for a URL, a git repo or another
    package.
 4. Skill and command frontmatter — every `allowed-tools` entry in
@@ -1013,19 +1013,35 @@ def check_subdirectory_gitignores() -> None:
                 )
 
 
-def _agents_files(names: set[str]) -> list[Path]:
-    """Files under .agents with one of these names, outside node_modules.
-
-    Folder and file names count in any letter case: a Windows or macOS checkout
-    opens BUN.LOCK as bun.lock and puts cli/ and CLI/ in one folder.
-    """
+def _agents_paths() -> list[Path]:
+    """.agents, in any letter case, and everything under it outside node_modules."""
     return sorted(
         p
         for top in ROOT.iterdir()
         if top.name.casefold() == ".agents"
-        for p in top.rglob("*")
-        if p.name.casefold() in names and "node_modules" not in p.relative_to(ROOT).parts
+        for p in (top, *top.rglob("*"))
+        if "node_modules" not in p.relative_to(ROOT).parts
     )
+
+
+def _agents_files(names: set[str]) -> list[Path]:
+    """Files under .agents with one of these names.
+
+    Folder and file names count in any letter case: a Windows or macOS checkout
+    opens BUN.LOCK as bun.lock and puts cli/ and CLI/ in one folder.
+    """
+    return [p for p in _agents_paths() if p.name.casefold() in names]
+
+
+def check_agents_symlinks() -> None:
+    for path in _agents_paths():
+        if path.is_symlink():
+            errors.append(
+                f"{path.relative_to(ROOT)}: a symlink is forbidden for portals - it can lead "
+                "somewhere else on a Windows or macOS checkout, and this guard does not look behind "
+                "a linked folder, so a manifest or lockfile there would go unread. Commit the file "
+                "or folder itself."
+            )
 
 
 def check_package_manifests() -> None:
@@ -1304,6 +1320,7 @@ def main() -> int:
     check_permissions()
     check_gitignore()
     check_subdirectory_gitignores()
+    check_agents_symlinks()
     check_package_manifests()
     check_lockfiles()
     check_root_workspaces()
@@ -1318,7 +1335,8 @@ def main() -> int:
         return 1
     print(
         "security_guards: OK (permissions allowlist, hooks allowlist, gitignore rules, "
-        "no symlinked .gitignore, package manifests, lockfiles, no bunfig.toml/.npmrc, no tracked node_modules, "
+        "no symlinked .gitignore, package manifests, lockfiles, "
+        "no symlinks under .agents, no bunfig.toml/.npmrc, no tracked node_modules, "
         "settings.local.json, non-directory or aliased .claude, skill/command allowed-tools, "
         "load-time commands, agent tools and modes)"
     )
