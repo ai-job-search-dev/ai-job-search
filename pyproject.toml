@@ -1,0 +1,28 @@
+[project]
+name = "ai-job-search"
+version = "0" # placeholder: releases are git tags, see [tool.commitizen]
+description = "AI-powered job application framework built on Claude Code"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+pdf = ["pypdf"]
+salary = ["openpyxl"]
+
+[project.urls]
+Repository = "https://github.com/ai-job-search-dev/ai-job-search"
+
+[dependency-groups]
+dev = ["openpyxl==3.1.5", "pyyaml==6.0.5", { include-group = "release" }]
+release = ["commitizen==4.19.3"]
+
+[tool.uv]
+package = false
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version_provider = "scm"
+tag_format = "v$version"

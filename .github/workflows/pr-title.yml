@@ -15,10 +15,17 @@ jobs:
   pr-title:
     name: Conventional Commit title
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
 
       - name: Check the title with commitizen
         env:
           TITLE: ${{ github.event.pull_request.title }}
-        run: uvx --from commitizen==4.19.3 cz check --message "$TITLE"
+        run: uv run --locked --only-group release cz check --message "$TITLE"

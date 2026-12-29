@@ -1597,6 +1597,39 @@ class ManifestGuardTests(GuardRepoFixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn("workspaces", result.stdout)
 
+    def test_root_workspaces_fails(self):
+        self.write_manifest({"workspaces": [".agents/skills/*/cli"]}, path=self.root / "package.json")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("workspaces", result.stdout)
+
+    def test_root_workspaces_in_another_letter_case_fails(self):
+        self.write_manifest({"workspaces": [".agents/skills/*/cli"]}, path=self.root / "PACKAGE.JSON")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("PACKAGE.JSON: workspaces is forbidden", result.stdout)
+
+    def test_portal_manifest_in_another_letter_case_is_checked(self):
+        self.manifest.unlink()
+        self.write_manifest({"scripts": {"postinstall": "echo test"}}, path=self.manifest.with_name("Package.json"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("lifecycle script(s) ['postinstall']", result.stdout)
+
+    def test_checkout_below_a_node_modules_folder_is_checked(self):
+        self.write_manifest({"scripts": {"postinstall": "echo test"}})
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "node_modules" / "repo"
+            shutil.copytree(self.root, root)
+            result = run_guards(root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("lifecycle script(s) ['postinstall']", result.stdout)
+
+    def test_root_manifest_without_workspaces_passes(self):
+        self.write_manifest({"scripts": {"prepare": "echo test"}}, path=self.root / "package.json")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_install_config_file_beside_manifest_fails(self):
         for name, body in (("bunfig.toml", '[install]\nregistry = "https://registry.example/"\n'),
                            (".npmrc", "registry=https://registry.example/\n")):
@@ -1669,6 +1702,148 @@ class ManifestGuardTests(GuardRepoFixture):
     def test_no_manifests_at_all_passes(self):
         # Upstream ships no portal CLI; a checkout with none copied in is valid.
         self.manifest.unlink()
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class LockfileGuardTests(GuardRepoFixture):
+    ZOD = ["zod@4.6.7", "", {}, "sha512-abc=="]
+
+    def lock(self, packages, **extra):
+        data = {"lockfileVersion": 2, "configVersion": 1, "workspaces": {}, "packages": packages, **extra}
+        return json.dumps(data, indent=2).replace("\n  }", ",\n  }")
+
+    def assert_lockfile_fails(self, text, needle, name="bun.lock"):
+        lockfile = self.manifest.parent / name
+        lockfile.write_text(text, encoding="utf-8")
+        result = run_guards(self.root)
+        lockfile.unlink()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("example-search/cli/" + name, result.stdout.replace("\\", "/"))
+        self.assertIn(needle, result.stdout)
+
+    def test_registry_packages_pass(self):
+        text = self.lock({"zod": self.ZOD, "image-q/@types/node": ["@types/node@16.9.1", "", {}, "sha512-abc=="]})
+        (self.manifest.parent / "bun.lock").write_text(text, encoding="utf-8")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_package_from_elsewhere_fails(self):
+        cases = {
+            "registry url": ["zod@4.6.7", "https://registry.example/zod.tgz", {}, "sha512-abc=="],
+            "tarball": ["zod@https://registry.example/zod.tgz", {}, "sha512-abc=="],
+            "git": ["zod@github:example/zod#abc", {}, "example-zod-abc"],
+            "url as version": ["zod@https://registry.example/zod.tgz", "", {}, "sha512-abc=="],
+            "git repo as version": ["zod@github:example/zod#abc", "", {}, "sha512-abc=="],
+            "alias": ["other@4.6.7", "", {}, "sha512-abc=="],
+            "no integrity": ["zod@4.6.7", "", {}, ""],
+            "malformed metadata": ["zod@4.6.7", "", "x", "sha512-abc=="],
+        }
+        for name, entry in cases.items():
+            with self.subTest(name):
+                self.assert_lockfile_fails(self.lock({"zod": entry}), "'zod' is not a plain npm registry version")
+
+    def test_scoped_package_swapped_for_its_unscoped_namesake_fails(self):
+        for key in ("@bunli/utils", "zod/@bunli/utils"):
+            with self.subTest(key):
+                self.assert_lockfile_fails(
+                    self.lock({key: ["utils@0.3.1", "", {}, "sha512-abc=="]}),
+                    f"{key!r} is not a plain npm registry version",
+                )
+
+    def test_escaped_url_fails(self):
+        text = self.lock({"zod": ["zod@4.6.7", "URL", {}, "sha512-abc=="]})
+        self.assert_lockfile_fails(
+            text.replace("URL", r"\u0068ttps://registry.example/zod.tgz"), "'zod' is not a plain npm registry version"
+        )
+
+    def test_unreviewed_key_fails(self):
+        self.assert_lockfile_fails(self.lock({"zod": self.ZOD}, overrides={"zod": "1.0.0"}), "overrides")
+
+    def test_error_says_the_lockfile_is_optional(self):
+        alias = {"string-width-cjs": ["string-width@4.2.3", "", {}, "sha512-abc=="]}
+        for text in (self.lock(alias), self.lock({"zod": self.ZOD}, overrides={"zod": "4.6.7"})):
+            with self.subTest(text):
+                self.assert_lockfile_fails(text, "deleting it clears this error")
+
+    def test_unparseable_lockfile_fails(self):
+        for text in ("{", "[]", '{"packages": []}', '{"packages": {}, "packages": {}}'):
+            with self.subTest(text):
+                self.assert_lockfile_fails(text, "not a bun.lock")
+
+    def test_lockfile_in_another_letter_case_is_checked(self):
+        self.assert_lockfile_fails("{", "not a bun.lock", name="BUN.LOCK")
+
+    def test_other_lockfiles_fail(self):
+        for name in ("bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Yarn.lock",
+                     "pnpm-workspace.yaml"):
+            with self.subTest(name):
+                self.assert_lockfile_fails("", "is forbidden", name=name)
+
+    def test_lockfile_in_a_folder_that_differs_only_in_letter_case_fails(self):
+        if (self.root / ".AGENTS").exists():
+            self.skipTest("this file system ignores letter case")
+        text = self.lock({"zod": ["zod@4.6.7", "https://registry.example/zod.tgz", {}, "sha512-abc=="]})
+        for folder in (".agents/skills/example-search/CLI", ".AGENTS/skills/example-search/cli"):
+            for name, body, needle in (("bun.lock", text, "'zod' is not a plain npm registry version"),
+                                       ("yarn.lock", "", "is forbidden")):
+                with self.subTest(folder=folder, name=name):
+                    lockfile = self.root / folder / name
+                    lockfile.parent.mkdir(parents=True, exist_ok=True)
+                    lockfile.write_text(body, encoding="utf-8")
+                    result = run_guards(self.root)
+                    lockfile.unlink()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"{folder}/{name}", result.stdout)
+                    self.assertIn(needle, result.stdout)
+
+    def test_symlink_under_agents_fails(self):
+        target = self.root / "docs" / "example"
+        target.mkdir(parents=True)
+        self.write_manifest({"scripts": {"postinstall": "echo test"}}, path=target / "package.json")
+        (target / "file").touch()
+        for name in ("example", "example/file", "missing"):
+            with self.subTest(target=name):
+                link = self.manifest.parent.parent / "linked"
+                try:
+                    os.symlink(os.path.join("..", "..", "..", "docs", name), link, target_is_directory=True)
+                except OSError:
+                    self.skipTest("symlinks are unavailable on this platform")
+                result = run_guards(self.root)
+                link.unlink()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("example-search/linked: a symlink", result.stdout.replace("\\", "/"))
+
+    def test_symlinked_agents_folder_fails_without_being_read(self):
+        self.write_manifest({"scripts": {"postinstall": "echo test"}})
+        (self.root / ".agents").rename(self.root / "Docs")
+        for target in ("Docs", "missing"):
+            with self.subTest(target=target):
+                link = self.root / ".agents"
+                try:
+                    os.symlink(target, link, target_is_directory=True)
+                except OSError:
+                    self.skipTest("symlinks are unavailable on this platform")
+                result = run_guards(self.root)
+                link.unlink()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(".agents: a symlink", result.stdout)
+                self.assertNotIn("postinstall", result.stdout)
+
+    def test_symlinks_inside_node_modules_are_ignored(self):
+        modules = self.manifest.parent / "node_modules"
+        (modules / ".bun" / "zod").mkdir(parents=True)
+        try:
+            os.symlink(os.path.join(".bun", "zod"), modules / "zod", target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks are unavailable on this platform")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_lockfiles_inside_node_modules_are_ignored(self):
+        lockfile = self.manifest.parent / "node_modules" / "some-dep" / "yarn.lock"
+        lockfile.parent.mkdir(parents=True)
+        lockfile.write_text("", encoding="utf-8")
         result = run_guards(self.root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

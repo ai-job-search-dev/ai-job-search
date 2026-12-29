@@ -8,15 +8,18 @@ makes the obvious payload classes visible deterministically, before Step 1
 evaluates anything:
 
   * hidden HTML (display:none, visibility:hidden, opacity:0, font-size:0,
-    color:transparent, clip/clip-path, off-screen positioning, a zero-height
+    color:transparent, a text colour with an alpha under 0.1 (rgba(0,0,0,0)),
+    text under 1.25:1 contrast against an inline background (white on white),
+    clip/clip-path, off-screen positioning, a zero-height
     or zero-width box with overflow:hidden, the `hidden` attribute,
-    aria-hidden, a <dialog> without `open`; the style value is read the way a
-    browser reads it, with entities decoded and CSS comments removed) -
-    removed from the text; its content is scanned,
+    aria-hidden, a <dialog> without `open`, content-visibility:hidden,
+    filter:opacity(0), a collapsed box with overflow:clip; the style value is
+    read the way a browser reads it, with entities decoded and CSS comments
+    removed) - removed from the text; its content is scanned,
     and reported as excerpts under `hidden_blocks`. Comments and
     script/style/noscript/svg/template blocks are removed and scanned too but
     not listed (every page has them);
-  * invisible characters (zero-width, bidi controls, soft hyphen, BOM) -
+  * invisible characters (zero-width, bidi and other controls, soft hyphen, BOM) -
     removed and counted; the ones that indicate tampering (a zero-width
     character inside a word, a bidi override or isolate) are flagged;
   * Unicode tag characters (U+E0000-U+E007F) - a second alphabet that renders
@@ -54,8 +57,11 @@ read as text instead of replacement characters. Pass --html
 for a saved page and --text for portal CLI output, pasted or archived text;
 without either the mode is guessed from the content, which is a fallback, not
 a documented path. Output: the verdict line, a `--- findings ---` block (JSON
-with --json), then `--- text ---` and the cleaned text, or `saved=<path>` when
---out is given. Exit 0 when a posting is evaluated; 1 when the input has no text
+with --json, otherwise a list with each quote as a JSON string), then
+`--- text ---` and the cleaned text, or `saved=<path>` when --out is given. A
+quote in the findings never contains that marker, so the first
+`--- text ---` is always the real one and all that follows it is the posting.
+Exit 0 when a posting is evaluated; 1 when the input has no text
 to evaluate: the run writes no cleaned posting and removes an existing --out
 file, so a cleaned posting left there by an earlier run is never read as this
 one. The verdict on exit 1 is `posting_guard: refused (no text to evaluate)`,
@@ -77,6 +83,7 @@ import os
 import re
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -142,6 +149,10 @@ ZERO_WIDTH = "​‌‍⁠⁡⁢⁣⁤"
 BIDI = "‎‏‪‫‬‭‮⁦⁧⁨⁩"
 BIDI_TAMPER = "‭‮⁦⁧⁨⁩"  # overrides and isolates
 FORMAT = "­  "  # soft hyphen, line/paragraph separators
+# Control characters that render as nothing or that a terminal obeys (ESC,
+# backspace, C1 CSI). The ones that end a line, tab and form feed are not here.
+CONTROL = "".join(map(chr, (*range(0x00, 0x09), *range(0x0E, 0x1C), 0x1F, 0x7F, *range(0x80, 0x85), *range(0x86, 0xA0))))
+FORMAT += CONTROL
 BOM = "﻿"
 # U+E0000-U+E007F: the Unicode "tags" block, one invisible code point per ASCII
 # character. A payload written in it survives copy-paste, never renders, and
@@ -179,8 +190,14 @@ HIDDEN_STYLE = re.compile(
     r"|font-size\s*:\s*(?:0+(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|(?:0?\.\d+|[12](?:\.\d+)?)(?:px|pt)(?![\w.%])|0?\.[01]\d*(?:em|rem)(?![\w.%]))"
     r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*(?:[^\s,;()][^,;()]*,\s*)?0+(?:\.0+)?(?![.\d])"
     r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
+    r"|content-visibility\s*:\s*hidden\b"
+    r"|(?:-webkit-)?filter\s*:[^;]*\bopacity\(\s*(?:0+(?:\.0+)?%?|0*\.0\d*)\s*\)"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
+    r"|clip\s*:\s*rect\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%))(?:\s*,\s*\1\s*,\s*\1\s*,\s*\1|\s+\1\s+\1\s+\1)\s*(?:\)|/\*|\Z)"
+    r"|(?:-webkit-)?clip-path\s*:\s*(?:(?:margin|border|padding|content|fill|stroke|view)-box\s+)?circle\(\s*0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%])(?:\s+at\s+[^;\s)][^;)]*|\s*)(?:\)|/\*|\Z)"
+    r"|(?:-webkit-)?clip-path\s*:\s*(?:(?:margin|border|padding|content|fill|stroke|view)-box\s+)?ellipse\(\s*(?:0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%])\s+(?!at\b)[^\s;)]+|(?!at\b)[^\s;)]+\s+0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%]))(?:\s+at\s+[^;\s)][^;)]*|\s*)(?:\)|/\*|\Z)"
+    r"|(?:-webkit-)?clip-path\s*:\s*(?:(?:margin|border|padding|content|fill|stroke|view)-box\s+)?polygon\(\s*(?:(?:nonzero|evenodd)\s*,\s*)?0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%])(?:(?:\s*,\s*|\s+)0+(?:\.0+)?(?:px|pt|em|rem|pc|in|cm|mm|ex|ch|vw|vh|vmin|vmax|%)?(?![\w.%]))+\s*(?:\)|/\*|\Z)"
     r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
     r"|clip-path\s*:\s*inset\(\s*(?:(?:(?!round\b)[^\s;)]+\s+){0,3}100(?:\.0+)?%(?:\s+(?!round\b)[^\s;)]+){0,3}|(?:5\d|[6-9]\d|100)(?:\.\d+)?%(?:\s+(?!round\b)[^\s;)]+)?|(?!round\b)[^\s;)]+\s+(?:5\d|[6-9]\d|100)(?:\.\d+)?%)(?:\s+round\b[^;)]*|\s*)(?:\)|\Z)"
     r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
@@ -190,13 +207,19 @@ PRESTRIP = re.compile(r"<!DOCTYPE[^>]*>|<\?[^>]*\?>", re.I)
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 DROP_BLOCKS = re.compile(r"<(script|style|noscript|svg|template)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
 TAG = re.compile(r"<(/?)([a-zA-Z][\w:-]*)((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", re.S)
-ATTR = re.compile(r"([^\s=/\"'>]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>\"']+)))?")
 VOID = {"br", "img", "input", "meta", "link", "hr", "wbr", "source", "area", "base", "col", "embed", "param", "track"}
 BLOCK = {"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "br", "section", "article",
          "header", "footer", "table", "thead", "tbody", "blockquote", "pre", "dd", "dt", "dl", "nav", "main",
          "aside", "figure", "form", "fieldset", "legend", "address", "hr", "td", "th", "option", "dialog"}
 IMPLIED_END = {"p", "li", "dd", "dt", "tr", "td", "th", "option"}  # an open one is closed by a sibling
-CLOSES_P = BLOCK - {"br"}  # an open <p> is closed by any block-level opener
+# WHATWG HTML5 §13.2.6.4.7 start tags that close an open <p> in button scope.
+CLOSES_P = (
+    (BLOCK - {"br", "option", "legend", "td", "tr", "th", "thead", "tbody"})
+    | {"details", "center", "figcaption", "menu", "summary", "hgroup", "search", "dir"}
+)
+# WHATWG HTML5 §13.2.4.2 "in button scope": a </p> or CLOSES_P opener cannot
+# reach past one of these elements to close an outer <p>.
+BUTTON_SCOPE = {"applet", "caption", "html", "table", "td", "th", "marquee", "object", "select", "template", "button"}
 HTML_HINT = re.compile(r"<\s*(html|body|div|p)\b", re.I)
 
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -383,8 +406,9 @@ def clean_text(text: str):
     "invisible_text": [decoded, ...]}) where the flagged count covers a
     zero-width or BOM character between two letters (splitting a word to dodge
     a scan) and any bidi override or isolate. A BOM at offset 0, emoji joiners,
-    RTL marks, soft hyphens, emoji flag tags and a lone variation selector are
-    counted but not flagged: they are encoding noise, not tampering. Tag
+    RTL marks, soft hyphens, control characters, emoji flag tags and a lone
+    variation selector are counted but not flagged: they are encoding noise,
+    not tampering. Tag
     character runs and variation selector runs are decoded into
     invisible_text instead, since what they spell is the payload.
     """
@@ -436,11 +460,66 @@ def clean_text(text: str):
     return _fold(text), {"invisible_chars": counts, "invisible_flagged": flagged, "invisible_text": invisible_text}
 
 
+# ASCII whitespace in HTML5 tag tokenization (NBSP and VT are not separators).
+_HTML_WS = " \t\n\f\r"
+
+
 def _attrs(raw: str) -> dict:
-    out = {}
-    for m in ATTR.finditer(raw):
-        value = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else (m.group(4) or "")
-        out[m.group(1).lower()] = value
+    """Parse an HTML start-tag attribute list the way a browser does.
+
+    Follows WHATWG HTML5 §13.2.5.32-39:
+      * `/` outside a value separates attributes (`<dialog/open>` has `open`);
+      * a leading `=` starts the attribute name (`<dialog =open>` has `=open`,
+        not `open`);
+      * quotes inside an unquoted value are literal characters
+        (`<dialog title=x'open'>` has `title="x'open'"`, not `open`);
+      * after a closing quote, a new attribute starts even without whitespace
+        (`<dialog title="a"open>` has `open`);
+      * duplicate attribute names keep the first value, not the last.
+    """
+    out: dict = {}
+    i, n = 0, len(raw)
+    # TAG stops the tag name at [\w:-], whereas HTML5 stops at whitespace, '/' or '>'.
+    while i < n and raw[i] not in _HTML_WS and raw[i] not in "/>":
+        i += 1
+    while i < n:
+        while i < n and (raw[i] in _HTML_WS or raw[i] == "/"):
+            i += 1
+        if i >= n or raw[i] == ">":
+            break
+        start = i
+        i += 1  # first char belongs to the name even when it is '='
+        while i < n and raw[i] not in _HTML_WS and raw[i] not in "/=>":
+            i += 1
+        name = raw[start:i].lower()
+        while i < n and raw[i] in _HTML_WS:
+            i += 1
+        if i >= n or raw[i] != "=":
+            out.setdefault(name, "")
+            continue
+        i += 1
+        while i < n and raw[i] in _HTML_WS:
+            i += 1
+        if i >= n or raw[i] == ">":
+            out.setdefault(name, "")
+            break
+        quote = raw[i]
+        if quote in ('"', "'"):
+            i += 1
+            start = i
+            end = raw.find(quote, i)
+            if end == -1:
+                value = raw[start:]
+                i = n
+            else:
+                value = raw[start:end]
+                i = end + 1
+        else:
+            start = i
+            while i < n and raw[i] not in _HTML_WS and raw[i] != ">":
+                i += 1
+            value = raw[start:i]
+        out.setdefault(name, value)
     return out
 
 
@@ -448,8 +527,25 @@ CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 # A box collapsed to nothing with its overflow clipped hides its content as
 # surely as display:none. Either half alone is everyday layout CSS (overflow:
 # hidden is on most cards; height:0 is a spacer), so both must be present.
-COLLAPSED_BOX = re.compile(r"\b(?:max-)?(?:height|width)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
+# overflow:hidden anywhere in the style counts, whatever comes later; a clip
+# hides only on the collapsed axis. auto and scroll are left out: a height:0
+# flex pane with overflow:auto grows and shows its text. min-height/min-width:0
+# is a floor, not a collapse; line-height:0 gives a text-only box no height.
+COLLAPSED_BOX = re.compile(r"(?<![\w-])(?:max-)?(height|width|line-height)\s*:\s*0(?:\.0+)?(?:px|em|rem|%|pt)?(?![\d.])", re.I)
 CLIPPED = re.compile(r"\boverflow(?:-[xy])?\s*:\s*hidden\b", re.I)
+OVERFLOW = re.compile(r"(?<![\w-])overflow(?:-([xy]))?\s*:\s*([a-z]+)(?:\s+([a-z]+))?")
+
+
+def _collapsed_and_clipped(style: str) -> bool:
+    style = style.lower()
+    collapsed = {"x" if side == "width" else "y" for side in COLLAPSED_BOX.findall(style)}
+    if collapsed and CLIPPED.search(style):
+        return True
+    for axis, first, second in OVERFLOW.findall(style):
+        values = {axis: first} if axis else {"x": first, "y": second or first}
+        if any(values.get(a) == "clip" for a in collapsed):
+            return True
+    return False
 
 
 def _style(attrs: dict) -> str:
@@ -457,9 +553,12 @@ def _style(attrs: dict) -> str:
 
     A browser decodes `display&#58;none` before parsing the CSS and ignores
     `/**/` inside a declaration, so both hid the content while the regex saw
-    neither. Normalise before matching.
+    neither. Normalise before matching. No comment closes after the last `*/`,
+    so the rest is left alone: searching it for each unclosed `/*` is slow.
     """
-    return CSS_COMMENT.sub("", html.unescape(attrs.get("style", "")))
+    style = html.unescape(attrs.get("style", ""))
+    end = style.rfind("*/") + 2 if "*/" in style else 0
+    return CSS_COMMENT.sub("", style[:end]) + style[end:]
 
 
 # Elements the browser's own stylesheet hides unless an attribute opens them
@@ -478,15 +577,134 @@ def _is_hidden(raw_attrs: str, name: str = "") -> bool:
     style = _style(attrs)
     if HIDDEN_STYLE.search(style):
         return True
-    return bool(COLLAPSED_BOX.search(style) and CLIPPED.search(style))
+    return _collapsed_and_clipped(style)
+
+
+# Text in nearly the background's colour (white on white) is hidden from a
+# reader as surely as display:none (#785). Colours are read from inline styles
+# only, the background from the element or its nearest ancestor that sets one;
+# with no known background (the page's own stylesheet decides it) nothing is
+# hidden. A background image or gradient makes the background unknown.
+# shortcut: hex, rgb()/rgba() and white/black only; add hsl() and the other
+# named colours if a payload uses them.
+CSS_COLOR = re.compile(
+    r"#([0-9a-f]{3}|[0-9a-f]{6})|rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*(?:[,/]\s*(1|1\.0*|100%)\s*)?\)|(white|black)",
+    re.I,
+)
+# A colour with an alpha under 0.1 (the limit for opacity above) is as good as
+# transparent, whatever the background; not when a gradient, outline or shadow
+# draws the letters instead.
+CSS_CLEAR = re.compile(
+    r"#(?:[0-9a-f]{3}[01]|[0-9a-f]{6}(?:0[0-9a-f]|1\d))(?![0-9a-f])"
+    r"|(?:rgb|hsl)a?\((?:(?:[^,/()]+,){3}|[^,/()]+/)\s*(?:0+(?:\.0\d*)?|\.0\d*|0*\d(?:\.\d+)?%|0*\.\d+%)\s*\)",
+    re.I,
+)
+# What is left of a fill, stroke or shadow without these is a colour that shows.
+NOT_A_COLOR = re.compile(
+    CSS_CLEAR.pattern + r"|\b(?:transparent|currentcolor|none|initial|inherit|unset|revert|thin|medium|thick)\b"
+    r"|(?<![#\w])[-+]?[\d.]+[a-z%]*", re.I)
+# The separate word; browsers also write the clip inside `background`.
+CLIP_TEXT = re.compile(r"(?<![^\s,)])text(?![^\s,])")
+STROKE_WIDTH = re.compile(r"(?<![#\w.(,])(?:0*(?:\.0*)?[1-9]|thin|medium|thick)", re.I)
+CSS_IMAGE = re.compile(r"(?:url|gradient|image|image-set|cross-fade|element|paint|var)\(", re.I)
+LOW_CONTRAST = 1.25
+# A stylesheet or the browser's own defaults may paint these, so they do not
+# take the inline colours above them: what they do not set inline is unknown.
+OWN_PAINT_TAGS = {"a", "mark", "button", "input", "select", "textarea", "option"}
+OWN_PAINT_ATTRS = ("class", "id", "bgcolor", "background")
+
+
+def _paint(style: str, prop: str):
+    """The element's own colour for prop: (r, g, b), "clear", "unknown", or None when unset.
+
+    `background` counts for background-color; the last declaration wins. A
+    background-image layer makes the background unknown; a background of
+    currentColor is returned as "currentcolor" for the caller to resolve.
+    """
+    value = image = None
+    for part in style.split(";"):
+        name, sep, val = part.partition(":")
+        name = name.strip().lower()
+        val = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip()
+        if sep and (name == prop or (prop == "background-color" and name == "background")):
+            value = val
+            if name == "background":  # only the shorthand resets the image layer, or sets a new one
+                image = val.lower() if CSS_IMAGE.search(val) else None
+        elif sep and prop == "background-color" and name == "background-image":
+            image = val.lower()
+    if image not in (None, "", "none", "initial", "unset"):
+        return "unknown"
+    if prop == "background-color" and (value or "").lower() == "currentcolor":
+        return "currentcolor"
+    if value is None or value.lower() in ("", "inherit", "initial", "unset", "currentcolor", "transparent", "none"):
+        return None
+    if CSS_CLEAR.fullmatch(value):
+        if prop == "background-color":
+            return None
+        return "clear"
+    m = CSS_COLOR.fullmatch(value)
+    if not m:
+        return "unknown"
+    if m.group(1):
+        h = m.group(1)
+        h = "".join(c * 2 for c in h) if len(h) == 3 else h
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    if m.group(2):
+        rgb = tuple(int(m.group(i)) for i in (2, 3, 4))
+        return rgb if max(rgb) <= 255 else "unknown"
+    return (255, 255, 255) if m.group(6).lower() == "white" else (0, 0, 0)
+
+
+def _draws(style: str, above: dict) -> dict:
+    """What draws the letters in place of the text colour, given the same for the parent."""
+    css = {}
+    for part in style.split(";"):
+        name, sep, val = part.partition(":")
+        name = re.sub(r"^-webkit-", "", name.strip().lower())
+        val = re.sub(r"!\s*important\s*$", "", val, flags=re.I).strip().lower()
+        if sep and val != "inherit":
+            css[name] = val
+    draws = dict(above)
+    for name in ("text-fill-color", "text-shadow"):
+        if name in css:
+            draws[name] = bool(re.search(r"[a-z#]", NOT_A_COLOR.sub("", css[name])))
+    stroke = " ".join(css[n] for n in ("text-stroke", "text-stroke-width", "text-stroke-color") if n in css)
+    if stroke:
+        draws["text-stroke"] = bool(STROKE_WIDTH.search(stroke) and re.search(r"[a-z#]", NOT_A_COLOR.sub("", stroke)))
+    # The gradient of a clipped background shows through the letters of every child too.
+    clip = css.get("background-clip", "") + " " + css.get("background", "")
+    if CLIP_TEXT.search(re.sub(r"url\([^()]*\)", "", clip)) and _paint(style, "background-color") not in (None, "currentcolor"):
+        draws["background-clip"] = True
+    return draws
+
+
+def _contrast(a, b) -> float:
+    def lum(rgb):
+        c = [v / 255 for v in rgb]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _escape_unclosed(markup: str) -> str:
+    """Write each `<` after the last `>` as `&lt;`, except one that opens a comment.
+
+    No tag closes there, so the text is the same once entities are decoded, but
+    the tag patterns no longer search to the end of the page for each `<`.
+    """
+    end = markup.rfind(">") + 1
+    return markup[:end] + re.sub(r"<(?!!--)", "&lt;", markup[end:])
 
 
 def clean_html(markup: str):
     """Visible text and the hidden content that was removed.
 
     Returns (text, findings) with findings["hidden_blocks"] (excerpts of hidden
-    elements) and findings["hidden_text"] (everything removed, for scanning;
-    not reported). The walker keeps a name stack with HTML5 implied end tags, so
+    elements), findings["hidden_text"] (everything removed, for scanning; not
+    reported) and findings["page_text"] (visible and low-contrast text together
+    in page order, for scanning; not reported).
+    The walker keeps a name stack with HTML5 implied end tags, so
     a stray closer cannot end a hidden element early and an unclosed <li> or
     <p> inside one cannot swallow the rest of the page; a `/>` on a non-void
     tag is ignored, as browsers do; unterminated comments and script/style
@@ -501,19 +719,36 @@ def clean_html(markup: str):
         hidden_parts.append(html.unescape(inner))
         return " "
 
-    markup = PRESTRIP.sub(" ", markup)
+    markup = PRESTRIP.sub(" ", _escape_unclosed(markup))
     markup = COMMENT.sub(collect, markup)
-    markup = DROP_BLOCKS.sub(collect, markup)
+    markup = DROP_BLOCKS.sub(collect, _escape_unclosed(markup))
+    markup = _escape_unclosed(markup)
 
     visible = []
+    page = []  # visible and faint text in page order
     hidden_buf = []
     stack = []  # open element names, innermost last
+    p_at = []  # parallel to stack: index of open <p> in current button scope, or None
+    open_names = Counter()  # how often each name is in the stack
+    paint = []  # (text colour, background, faint, what draws the letters) in effect at each stack index
     nav_at = set()  # stack indices of open navigation elements
     hidden_at = None  # stack index of the element that started the hidden run
     pos = 0
 
     def emit(text):
-        (visible if hidden_at is None else hidden_buf).append(text)
+        if hidden_at is None:
+            page.append(text)
+        if hidden_at is None and not (paint and paint[-1][2]):
+            if hidden_buf and text:
+                if text.strip() or "\n" in text:
+                    flush_hidden()  # a faint run ended at visible text or a block boundary
+                else:
+                    hidden_buf.append(text)  # a space between faint runs keeps their words apart
+            visible.append(text)
+        else:
+            if hidden_at is None and not html.unescape(text).strip():
+                visible.append(text)  # the gap between readable children of a faint box
+            hidden_buf.append(text)
 
     def flush_hidden():
         nonlocal hidden_at
@@ -529,13 +764,17 @@ def clean_html(markup: str):
             hidden_parts.append(block)
 
     def pop_to(index):
-        nonlocal nav_at
+        nav_at.difference_update(range(index, len(stack)))
+        open_names.subtract(stack[index:])
         del stack[index:]
-        nav_at = {i for i in nav_at if i < index}
+        del p_at[index:]
+        del paint[index:]
         if hidden_at is not None and hidden_at >= len(stack):
             flush_hidden()
 
     def last_index(name):
+        if not open_names[name]:
+            return None
         for i in range(len(stack) - 1, -1, -1):
             if stack[i] == name:
                 return i
@@ -548,10 +787,24 @@ def clean_html(markup: str):
         if name in BLOCK:
             emit("\n")
         if closing:
-            index = last_index(name)
+            index = (p_at[-1] if p_at else None) if name == "p" else last_index(name)
             if index is not None:
                 pop_to(index)
             continue  # a closer with no matching opener is ignored
+        new_p_scope = False
+        if name not in VOID:
+            if name in IMPLIED_END and stack and stack[-1] == name:
+                pop_to(len(stack) - 1)  # sibling closes the open one
+            elif name in CLOSES_P and p_at and p_at[-1] is not None:
+                # Close <p> through inline tags only when nothing is hidden or
+                # faint; otherwise match master (close only when innermost) and
+                # start a fresh p_at scope so a stray </p> cannot pop a hidden wrapper.
+                if hidden_at is None and not (paint and paint[-1][2]):
+                    pop_to(p_at[-1])
+                elif stack[-1] == "p":
+                    pop_to(len(stack) - 1)
+                else:
+                    new_p_scope = True
         is_nav = bool(nav_at) or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
         is_hidden = (hidden_at is not None) or _is_hidden(raw_attrs, name)
         if is_hidden and not is_nav:
@@ -559,22 +812,43 @@ def clean_html(markup: str):
                 hidden_parts.append(u)
         if name in VOID:
             continue
-        if name in IMPLIED_END and stack and stack[-1] == name:
-            pop_to(len(stack) - 1)  # sibling closes the open one
-        elif name in CLOSES_P and stack and stack[-1] == "p":
-            pop_to(len(stack) - 1)
         stack.append(name)
+        open_names[name] += 1
         idx = len(stack) - 1
+        if name == "p":
+            p_at.append(idx)
+        elif name in BUTTON_SCOPE or new_p_scope:
+            p_at.append(None)
+        else:
+            p_at.append(p_at[-1] if p_at else None)
+        attrs = _attrs(raw_attrs)
+        style = _style(attrs)
+        own = (_paint(style, "color"), _paint(style, "background-color"))
+        above = paint[-1][:2] if paint else (None, None)
+        if name in OWN_PAINT_TAGS or any(a in attrs for a in OWN_PAINT_ATTRS):
+            above = ("unknown", "unknown")
+        fg, bg = (o or inherited for o, inherited in zip(own, above))
+        if bg == "currentcolor":
+            bg = fg
+        # Faint is decided per text run, not per subtree: a child that sets
+        # readable colours inside a faint container stays visible.
+        draws = _draws(style, paint[-1][3] if paint else {})
+        faint = (fg == "clear" and not any(draws.values())) or (
+            isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST)
+        paint.append((fg, bg, faint, draws))
         if is_nav:
             nav_at.add(idx)
+        if hidden_at is None and faint and not is_hidden and not is_nav:
+            hidden_parts.extend(URL.findall(html.unescape(raw_attrs)))
         if hidden_at is None and _is_hidden(raw_attrs, name):
+            if hidden_buf:
+                flush_hidden()  # a faint run before it is its own block
             hidden_at = idx
     emit(markup[pos:])
-    if hidden_at is not None:
-        flush_hidden()
+    flush_hidden()
 
-    text = html.unescape("".join(visible))
-    return _fold(text), {"hidden_blocks": hidden_blocks, "hidden_text": "\n".join(hidden_parts)}
+    text, page_text = (_fold(html.unescape("".join(parts))) for parts in (visible, page))
+    return text, {"hidden_blocks": hidden_blocks, "hidden_text": "\n".join(hidden_parts), "page_text": page_text}
 
 
 def _excerpt(line: str, at: int) -> str:
@@ -608,14 +882,9 @@ def scan(visible: str, hidden: str) -> dict:
         if match:
             seen.add(stripped)
             instruction_like.append(_excerpt(stripped, match.start()))
-    hidden_urls = []
-    for url in URL.findall(hidden):
-        if url not in hidden_urls:
-            hidden_urls.append(url)
-    homoglyphs = []
-    for word in WORD.findall(visible + "\n" + hidden):
-        if LATIN.search(word) and CONFUSABLE.search(word) and word not in homoglyphs:
-            homoglyphs.append(word)
+    hidden_urls = list(dict.fromkeys(URL.findall(hidden)))
+    words = dict.fromkeys(WORD.findall(visible + "\n" + hidden))
+    homoglyphs = [word for word in words if LATIN.search(word) and CONFUSABLE.search(word)]
     return {
         "instruction_like": instruction_like,
         "hidden_urls": hidden_urls,
@@ -671,9 +940,12 @@ def guard(raw: str, mode: str):
         mode = "html" if HTML_HINT.search(raw) else "text"
     if mode == "html":
         text, hf = clean_html(raw)
-        hidden_text, hidden_blocks = hf["hidden_text"], hf["hidden_blocks"]
+        hidden_text, hidden_blocks, page_text = hf["hidden_text"], hf["hidden_blocks"], hf["page_text"]
     else:
-        text, hidden_text, hidden_blocks = raw, "", []
+        text, hidden_text, hidden_blocks, page_text = raw, "", [], raw
+    split = page_text != text  # low-contrast text was taken out of the page
+    decoded = [text, hidden_text]
+    spaced = [part.translate(dict.fromkeys(map(ord, CONTROL), " ")) for part in decoded]
     text, tf = clean_text(text)
     hidden_text, hidden_tf = clean_text(hidden_text)
     # Invisible characters inside hidden content count and alarm like visible
@@ -686,6 +958,20 @@ def guard(raw: str, mode: str):
     tf["invisible_text"] += hidden_tf["invisible_text"]
     hidden_text = "\n".join([hidden_text, *tf["invisible_text"]])
     findings = {"hidden_blocks": hidden_blocks, **tf, **scan(text, hidden_text)}
+    if split:
+        # A sentence that is part visible, part faint matches in neither piece.
+        # Whatever else was flagged, add what the page in order shows.
+        whole = guard(page_text, "text")[1]
+        for key in ("instruction_like", "invisible_text", "homoglyph_runs"):
+            have = set(findings[key])
+            findings[key] += [item for item in whole[key] if item not in have]
+        findings["invisible_flagged"] = max(findings["invisible_flagged"], whole["invisible_flagged"])
+    if spaced != decoded:
+        # A control character can stand inside a word or between two. The text
+        # above has it removed; scan it once more with a space instead.
+        have = set(findings["instruction_like"])
+        found = scan(*(clean_text(part)[0] for part in spaced))["instruction_like"]
+        findings["instruction_like"] += [item for item in found if item not in have]
     verdict_line = verdict(findings)
     if not text and not verdict_line.startswith("posting_guard: ⚠"):
         findings["verdict"] = NO_TEXT_VERDICT
@@ -694,12 +980,29 @@ def guard(raw: str, mode: str):
     return text, findings
 
 
+TEXT_MARKER = "--- text ---"
+
+
+def _quote(value, **options) -> str:
+    """`value` as JSON that never contains the marker that opens the text section.
+
+    Findings quote the posting, so a hidden block can hold that marker and
+    pass its next lines off as the cleaned text. JSON writes a newline in a
+    quote as `\\n`, and `\\u002d` reads back as the same `-`. Only the start of
+    the marker is replaced, because two markers can share their dashes
+    (`--- text --- text ---`) and replacing whole ones would miss the second.
+    U+0085 is escaped too: JSON leaves it, and some readers break the line there.
+    """
+    quoted = json.dumps(value, ensure_ascii=False, **options)
+    return quoted.replace("--- text", "\\u002d-- text").replace("\x85", "\\u0085")
+
+
 def _plain_findings(findings: dict) -> str:
     lines = []
     for key in ("hidden_blocks", "instruction_like", "invisible_text", "hidden_urls", "homoglyph_runs"):
         items = findings[key]
         lines.append(f"{key} ({len(items)}):")
-        lines.extend(f'  - "{item}"' for item in items)
+        lines.extend(f"  - {_quote(item)}" for item in items)
     lines.append("invisible_chars: " + (", ".join(f"{k}={v}" for k, v in findings["invisible_chars"].items()) or "none"))
     lines.append(f"invisible_flagged: {findings['invisible_flagged']}")
     lines.append(f"visible_url_count: {findings['visible_url_count']}")
@@ -781,7 +1084,7 @@ def main(argv=None) -> int:
     cleaned, findings = guard(raw, args.mode)
     print(findings["verdict"])
     print("--- findings ---")
-    print(json.dumps(findings, ensure_ascii=False, indent=2) if args.json else _plain_findings(findings))
+    print(_quote(findings, indent=2) if args.json else _plain_findings(findings))
     # No cleaned text means nothing to evaluate, whatever the verdict says: a
     # page whose only content is flagged hidden text keeps its ⚠ verdict (the
     # alarm is for the user) but exits 1 like a refusal, so a caller can branch
@@ -809,7 +1112,7 @@ def main(argv=None) -> int:
                 print(f"posting_guard: cannot remove output: {exc}", file=sys.stderr)
                 return 2
     else:
-        print("--- text ---")
+        print(TEXT_MARKER)
         print(cleaned)
     return 1 if no_text else 0
 

@@ -18,8 +18,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-REPO = Path(__file__).resolve().parent.parent
-TOOL = REPO / "tools" / "rank_state.py"
+from tests._state_repo import make_state_repo
 
 TODAY = "2026-09-03"
 
@@ -42,16 +41,38 @@ class RankStateCase(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        self.state = self.tmp / "seen_jobs.json"
+        repo = make_state_repo(self.tmp / "repo")
+        self.tool = repo / "tools" / "rank_state.py"
+        self.state = repo / "job_scraper" / "seen_jobs.json"
         self.addCleanup(self._tmp.cleanup)
 
     def write_state(self, seen):
         self.state.write_text(json.dumps({"seen": seen}), encoding="utf-8")
 
+    # The tracker header /apply Step 6b writes and /outcome updates in place.
+    TRACKER_HEADER = (
+        "date,company,sector,role,role_type,channel,status,contact_person,fit_rating,"
+        "notes,cv_file,cover_letter_file,source,deadline\n"
+    )
+
+    def write_tracker(self, *rows):
+        tracker = self.tmp / "tracker.csv"
+        lines = [
+            f"{d},{company},Fintech,{role},Strategy & Operations,portal,{status},,80,,,,https://example.com/{i},\n"
+            for i, (d, company, role, status) in enumerate(rows)
+        ]
+        tracker.write_text(self.TRACKER_HEADER + "".join(lines), encoding="utf-8")
+        return tracker
+
     def run_tool(self, *args, expect=0, today=TODAY, now=None):
         clock = ["--now", now] if now else []
+        if args and args[0] == "apply" and "--tracker" not in args:
+            # apply reads job_search_tracker.csv at the repo root by default, so
+            # point it at a missing file unless the test supplies its own: a real
+            # tracker in a working copy must never leak into these tests.
+            args = (*args, "--tracker", str(self.tmp / "none.csv"))
         proc = subprocess.run(
-            [sys.executable, str(TOOL), *args, "--state", str(self.state), "--today", today, *clock],
+            [sys.executable, str(self.tool), *args, "--state", str(self.state), "--today", today, *clock],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -200,27 +221,12 @@ class Candidates(RankStateCase):
         tracker = self.tmp / "tracker.csv"
         tracker.write_bytes("date,company,role\r\n2026-08-01,Ørsted,SOC Analyst\r\n".encode("cp1252"))
         proc = subprocess.run(
-            [sys.executable, str(TOOL), "candidates", "--state", str(self.state), "--tracker", str(tracker)],
+            [sys.executable, str(self.tool), "candidates", "--state", str(self.state), "--tracker", str(tracker)],
             capture_output=True, text=True, encoding="utf-8",
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn("is not UTF-8 text - re-save it as CSV UTF-8", proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
-
-    # The tracker header /apply Step 6b writes and /outcome updates in place.
-    TRACKER_HEADER = (
-        "date,company,sector,role,role_type,channel,status,contact_person,fit_rating,"
-        "notes,cv_file,cover_letter_file,source,deadline\n"
-    )
-
-    def write_tracker(self, *rows):
-        tracker = self.tmp / "tracker.csv"
-        lines = [
-            f"{d},{company},Fintech,{role},Strategy & Operations,portal,{status},,80,,,,https://example.com/{i},\n"
-            for i, (d, company, role, status) in enumerate(rows)
-        ]
-        tracker.write_text(self.TRACKER_HEADER + "".join(lines), encoding="utf-8")
-        return tracker
 
     def test_a_rejection_flags_the_same_companys_other_roles(self):
         # /outcome recorded a rejection for one role; /scrape then found another
@@ -334,9 +340,52 @@ class Candidates(RankStateCase):
         out = self.run_tool("candidates", "--all", "--tracker", str(self.tmp / "n.csv"))
         self.assertEqual(sorted(row["key"] for row in out["selected"]), ["a", "b", "d"])
 
+    def test_past_deadline_new_and_unreachable_are_left_out_unless_all(self):
+        # Without --all, past-deadline new/unreachable entries must not consume
+        # --limit slots or displace live jobs; missing, unparseable, and today's
+        # deadlines stay eligible, and --all still revives past-deadline entries.
+        self.write_state(
+            {
+                "new_past": entry(status="new", fit="high", deadline="2026-09-02"),
+                "unreach_past": entry(status="unreachable", fit="high", deadline="2026-09-01"),
+                "due_today": entry(status="new", fit="medium", deadline=TODAY),
+                "live": entry(status="new", fit="medium", deadline="2026-09-20"),
+                "no_deadline": entry(status="new", fit="low", deadline=None),
+                "bad_deadline": entry(status="new", fit="low", deadline="ASAP"),
+                "ranked_past": entry(status="ranked", deadline="2026-09-01"),
+            }
+        )
+        tracker = str(self.tmp / "none.csv")
+        out = self.run_tool("candidates", "--limit", "2", "--tracker", tracker)
+        self.assertEqual([row["key"] for row in out["selected"]], ["due_today", "live"])
+        self.assertEqual(out["eligible"], 4)
+        self.assertEqual(out["deferred"], 2)
+        self.assertEqual(out["past_deadline"], ["new_past", "unreach_past"])
+
+        out_all_live = self.run_tool("candidates", "--limit", "0", "--tracker", tracker)
+        self.assertEqual(
+            [row["key"] for row in out_all_live["selected"]],
+            ["due_today", "live", "no_deadline", "bad_deadline"],
+        )
+
+        out_all = self.run_tool("candidates", "--all", "--limit", "0", "--tracker", tracker)
+        self.assertEqual(out_all["past_deadline"], [])
+        self.assertEqual(
+            set(row["key"] for row in out_all["selected"]),
+            {"new_past", "unreach_past", "due_today", "live", "no_deadline", "bad_deadline", "ranked_past"},
+        )
+
+    def test_past_deadline_entry_in_tracker_counts_as_excluded_by_tracker(self):
+        self.write_state({"a": entry(company="Acme", title="SOC Analyst", status="new", deadline="2026-09-01")})
+        tracker = self.write_tracker(("2026-08-01", "Acme", "SOC Analyst", "applied"))
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        self.assertEqual(out["selected"], [])
+        self.assertEqual(out["excluded_by_tracker"], 1)
+        self.assertEqual(out["past_deadline"], [])
+
     def test_missing_state_file_exits_nonzero(self):
         proc = subprocess.run(
-            [sys.executable, str(TOOL), "candidates", "--state", str(self.tmp / "nope.json"),
+            [sys.executable, str(self.tool), "candidates", "--state", str(self.tmp / "nope.json"),
              "--tracker", str(self.tmp / "n.csv")],
             capture_output=True, text=True, encoding="utf-8",
         )
@@ -385,17 +434,64 @@ class Sweep(RankStateCase):
         self.assertTrue(all(e["status"] == "ranked" for e in self.read_state().values()))
 
     def test_only_ranked_entries_are_swept_and_excluded_keys_are_skipped(self):
+        # sweep retires past-deadline new/unreachable entries alongside ranked
+        # ones (clearing retry history on unreachable and recording each row's
+        # previous_status), while keeping swept, closing_soon and
+        # unparseable_deadlines scoped to ranked entries only.
         self.write_state(
             {
                 "new_past": entry(status="new", deadline="2026-09-01"),
+                "new_today": entry(status="new", deadline=TODAY),
+                "new_excluded": entry(status="new", deadline="2026-09-01"),
+                "unreach_past": entry(
+                    status="unreachable",
+                    deadline="2026-09-02",
+                    fetch_attempts=1,
+                    first_unreachable="2026-09-01T09:00:00Z",
+                    last_fetch_error="timeout",
+                ),
+                "new_soon": entry(status="new", deadline="2026-09-07"),
+                "new_asap": entry(status="new", deadline="ASAP", portal="jobindex-search"),
+                "skipped_past": entry(status="skipped", deadline="2026-09-01"),
                 "rescored": entry(status="ranked", deadline="2026-09-01"),
                 "other": entry(status="ranked", deadline="2026-09-01"),
             }
         )
-        out = self.run_tool("sweep", "--write", "--exclude", "rescored")
-        self.assertEqual([r["key"] for r in out["newly_expired"]], ["other"])
-        self.assertEqual(out["swept"], 1)
-        self.assertEqual(self.read_state()["new_past"]["status"], "new")
+        out = self.run_tool("sweep", "--write", "--exclude", "rescored,new_excluded")
+        self.assertEqual(
+            {r["key"]: r["previous_status"] for r in out["newly_expired"]},
+            {"new_past": "new", "unreach_past": "unreachable", "other": "ranked"},
+        )
+        self.assertEqual(out["swept"], 1, "swept counts ranked entries only")
+        self.assertEqual(out["closing_soon"], [], "new entries do not enter closing_soon")
+        self.assertEqual(out["unparseable_deadlines"], [], "new entries do not enter unparseable_deadlines")
+        state = self.read_state()
+        self.assertEqual(state["new_past"]["status"], "expired")
+        self.assertEqual(state["new_today"]["status"], "new", "a new job due today stays new")
+        self.assertEqual(state["new_excluded"]["status"], "new", "a new job in --exclude is left alone")
+        self.assertEqual(state["unreach_past"]["status"], "expired")
+        for field in ("fetch_attempts", "first_unreachable", "last_fetch_error", "expired_reason"):
+            self.assertNotIn(field, state["unreach_past"])
+        self.assertEqual(state["new_soon"]["status"], "new")
+        self.assertEqual(state["new_asap"]["status"], "new")
+        self.assertEqual(state["skipped_past"]["status"], "skipped")
+        self.assertEqual(state["rescored"]["status"], "ranked")
+        self.assertEqual(state["other"]["status"], "expired")
+
+    def test_sweep_prints_closing_soon_and_unparseable_before_newly_expired(self):
+        # A first sweep over an old list can retire hundreds of entries at once;
+        # closing_soon and unparseable_deadlines must come before newly_expired
+        # so they are not buried at the end of a long output.
+        self.write_state(
+            {
+                "past": entry(status="new", deadline="2026-09-01"),
+                "soon": entry(status="ranked", deadline="2026-09-07"),
+                "bad": entry(status="ranked", deadline="ASAP", portal="jobindex-search"),
+            }
+        )
+        keys = list(self.run_tool("sweep"))
+        self.assertLess(keys.index("closing_soon"), keys.index("newly_expired"))
+        self.assertLess(keys.index("unparseable_deadlines"), keys.index("newly_expired"))
 
     def test_excluded_keys_tolerate_spaces_after_commas(self):
         self.write_state(
@@ -431,6 +527,83 @@ class Apply(RankStateCase):
                 "strengths": ["s"], "gaps": ["g"]}
         base.update(extra)
         return base
+
+    def test_apply_rows_carry_prior_outcome_for_step_5(self):
+        # Step 5 builds the report from apply's output alone (rank.md Step 4),
+        # so rule 8's marker must arrive there, not only in Step 1's candidates.
+        self.write_state({
+            "acme": entry(company="Acme", title="Operations Lead"),
+            "acme_far": entry(company="Acme", title="Program Manager"),
+            "delta": entry(company="Delta", title="Program Manager"),
+        })
+        tracker = self.write_tracker(("2026-08-01", "Acme A/S", "Strategy Manager", "rejected"))
+        out = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([
+            self._scored(key="acme"),
+            self._scored(key="acme_far", location_verdict="FAIL"),
+            self._scored(key="delta"),
+        ]))
+        expected = {"company": "Acme A/S", "status": "rejected", "role": "Strategy Manager", "date": "2026-08-01"}
+        ranked = {row["key"]: row for row in out["ranked"]}
+        self.assertEqual(ranked["acme"]["prior_outcome"], expected)
+        self.assertEqual(out["vetoed"][0]["key"], "acme_far")
+        self.assertEqual(out["vetoed"][0]["prior_outcome"], expected, "an excluded job keeps its marker too")
+        self.assertNotIn("prior_outcome", ranked["delta"], "a company not in the tracker gets no key")
+        self.assertNotIn("prior_outcome", self.read_state()["acme"], "a report field, never persisted")
+
+    def test_candidates_and_apply_report_the_same_prior_outcome(self):
+        self.write_state({"a": entry(company="Beta Denmark ApS", title="SOC Lead")})
+        tracker = self.write_tracker(
+            ("2026-07-01", "Beta", "SOC Analyst", "rejected"),
+            ("2026-09-15", "Beta", "Security Engineer", "interview"),
+        )
+        step1 = self.run_tool("candidates", "--tracker", str(tracker))["selected"][0]["prior_outcome"]
+        step4 = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([self._scored()]))
+        self.assertEqual(step4["ranked"][0]["prior_outcome"], step1)
+        self.assertEqual(step1["status"], "interview", "the latest row wins, whatever its status")
+
+    def test_unreachable_and_gave_up_rows_keep_the_marker(self):
+        # A flagged job that could not be fetched lands in "Couldn't fetch" or
+        # "Gave up, check manually", where the user applies by hand: Step 5 takes
+        # the marker from apply's output there too.
+        self.write_state({
+            "retry": entry(company="Acme", title="Operations Lead"),
+            "done": entry(company="Acme Denmark A/S", title="Program Manager", status="unreachable",
+                          fetch_attempts=2, first_unreachable="2026-09-01T09:00:00Z"),
+            "other": entry(company="Delta", title="Program Manager"),
+        })
+        tracker = self.write_tracker(("2026-08-01", "Acme A/S", "Strategy Manager", "rejected"))
+        out = self.run_tool("apply", "--tracker", str(tracker), "--results", self.results([
+            {"key": key, "status": "unreachable", "fetch_error": "403 after curl retry"}
+            for key in ("retry", "done", "other")
+        ]), today="2026-09-04", now="2026-09-04T09:00:00Z")
+        expected = {"company": "Acme A/S", "status": "rejected", "role": "Strategy Manager", "date": "2026-08-01"}
+        unreachable = {row["key"]: row for row in out["unreachable"]}
+        self.assertEqual(unreachable["retry"]["prior_outcome"], expected)
+        self.assertNotIn("prior_outcome", unreachable["other"])
+        self.assertEqual([row["key"] for row in out["gave_up"]], ["done"])
+        self.assertEqual(out["gave_up"][0]["prior_outcome"], expected)
+        self.assertNotIn("prior_outcome", self.read_state()["done"], "a report field, never persisted")
+
+    def test_an_unreadable_tracker_costs_the_markers_not_the_write_back(self):
+        # tracker_rows exits on a tracker that is not UTF-8 (a spreadsheet's plain
+        # "CSV" save). apply reads it before saving, so exiting there would lose a
+        # whole scored batch for a report-only marker.
+        self.write_state({"a": entry(company="Café Nord", title="Operations Lead")})
+        tracker = self.tmp / "tracker.csv"
+        tracker.write_bytes(
+            (self.TRACKER_HEADER + "2026-08-01,Café Nord,Fintech,Analyst,S&O,portal,rejected,,70,,,,,\n")
+            .encode("cp1252")
+        )
+        proc = subprocess.run(
+            [sys.executable, str(self.tool), "apply", "--state", str(self.state), "--today", TODAY,
+             "--tracker", str(tracker), "--results", self.results([self._scored()])],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("not UTF-8", proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertNotIn("prior_outcome", out["ranked"][0])
+        self.assertEqual(self.read_state()["a"]["status"], "ranked", "the scored batch is still written")
 
     def test_apply_persists_guard_verdict(self):
         # The scoring agent runs tools/posting_guard.py on each fetched body and
@@ -496,10 +669,15 @@ class Apply(RankStateCase):
                 if status != "new":
                     original.update(rank_score=61, rank_date="2026-08-31", strengths=["stored strength"])
                 self.write_state({"a": original})
-                args = ["candidates", "--tracker", str(self.tmp / "none.csv")]
-                if status != "new":
-                    args.append("--all")
-                selected = self.run_tool(*args)["selected"]
+                tracker = str(self.tmp / "none.csv")
+                if status == "new":
+                    # Without --all, candidates leaves a past-deadline new entry out.
+                    skipped = self.run_tool("candidates", "--tracker", tracker)
+                    self.assertEqual(skipped["selected"], [])
+                    self.assertEqual(skipped["past_deadline"], ["a"])
+                # With --all, past-deadline entries can still be re-fetched, and
+                # apply keeps them out of the shortlist if no fresher deadline arrives.
+                selected = self.run_tool("candidates", "--all", "--tracker", tracker)["selected"]
                 self.assertEqual([row["key"] for row in selected], ["a"])
                 result = {"key": "a", "status": "scored", "deadline": None,
                           "scores": {dimension: 80 for dimension in ("technical", "experience", "behavioral", "career")},
@@ -1041,7 +1219,7 @@ class Unreachable(RankStateCase):
         ):
             with self.subTest(command=args[0], results=args[-1]):
                 proc = subprocess.run(
-                    [sys.executable, str(TOOL), *args, "--state", str(self.state), "--today", TODAY],
+                    [sys.executable, str(self.tool), *args, "--state", str(self.state), "--today", TODAY],
                     capture_output=True, text=True, encoding="utf-8",
                 )
                 self.assertEqual(proc.returncode, 1)

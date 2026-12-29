@@ -46,23 +46,24 @@ jobs:
   lint:
     name: Lint skills, commands, settings
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
-      - run: pip install pyyaml
-      - run: python tools/lint_skills.py
+      - run: uv run --locked tools/lint_skills.py
       - name: Framework version guard (upstream template only)
         if: github.repository == 'ai-job-search-dev/ai-job-search'
-        run: python tools/check_framework_version.py
+        run: uv run --locked tools/check_framework_version.py
 
   security-guards:
     name: Security guards (permissions, gitignore, manifests)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -75,6 +76,7 @@ jobs:
   actions-lock:
     name: Actions lockfile
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -85,6 +87,7 @@ jobs:
     name: Python tool tests (Python ${{ matrix.python-version }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -93,12 +96,24 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install Excel integration test dependency
-        run: python -m pip install openpyxl==3.1.5
-      - run: python -m unittest discover -s tests -t . -v
+      - run: uv run --locked python -m unittest discover -s tests -t . -v
+
+  python-tests-no-dev:
+    name: Python tool tests (without dev packages)
+    needs: [lint, security-guards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv run --locked --no-default-groups --extra salary python -m unittest discover -s tests -t . -v
 
   python-tests-windows:
     # Linux-green says nothing about Windows file locking, console encodings or
@@ -109,18 +124,17 @@ jobs:
     name: Python tool tests (Windows, Python 3.14)
     needs: [lint, security-guards]
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.14"
-      - name: Install Excel integration test dependency
-        run: python -m pip install openpyxl==3.1.5
       - name: Run the suite under Git Bash
         shell: bash
-        run: python -m unittest discover -s tests -t . -v
+        run: uv run --locked python -m unittest discover -s tests -t . -v
 
   dependency-review:
     name: Dependency review
@@ -132,6 +146,7 @@ jobs:
     # Settings -> Advanced Security activates the real check on any repo.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -165,6 +180,7 @@ jobs:
     name: Compile example CV and cover letter (${{ matrix.leg.name }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -204,6 +220,7 @@ jobs:
     # so the matrix is empty there and cli-checks is skipped.
     name: Discover portal CLIs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tools: ${{ steps.list.outputs.tools }}
     steps:
@@ -212,6 +229,7 @@ jobs:
           persist-credentials: false
       - id: list
         run: |
+          set -o pipefail
           tools='[]'
           if [ -d .agents/skills ]; then
             tools=$(find .agents/skills -mindepth 3 -maxdepth 3 -path '*/cli/package.json' \
@@ -225,6 +243,7 @@ jobs:
     needs: [discover-clis, lint, security-guards]
     if: needs.discover-clis.outputs.tools != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -234,6 +253,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: .bun-version
       - run: bun install --ignore-scripts
         working-directory: .agents/skills/${{ matrix.tool }}/cli
       - run: bun run typecheck
@@ -244,7 +265,7 @@ jobs:
         env:
           TOOL: ${{ matrix.tool }}
         run: |
-          if find tests -type f -name '*.test.ts' | grep -q .; then
+          if [ -n "$(find tests -type f -name '*.test.ts' -print -quit)" ]; then
             bun test
           else
             echo "No Bun tests found for $TOOL; skipping"
@@ -258,6 +279,7 @@ jobs:
     needs: [discover-clis, cli-checks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - env:
           DISCOVER: ${{ needs.discover-clis.result }}
@@ -271,6 +293,7 @@ jobs:
     name: Placeholder integrity (upstream template only)
     if: github.repository == 'ai-job-search-dev/ai-job-search'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -33,8 +33,10 @@ Usage:
   python3 tools/rank_state.py sweep [--write] [--exclude KEY,KEY]
   python3 tools/rank_state.py apply --results results.json [--dry-run] [--now ISO-DATETIME]
 
-Both subcommands print JSON on stdout. Exit 0 on success, 1 on a usage or
-state error, or on `apply` when any result could not be written.
+Both subcommands print JSON on stdout. Exit 0 on success, 1 when a file
+it needs cannot be used, or on `apply` when any result could not be written, 2
+on a usage error or a --state path that may not be written (see
+check_state_target).
 """
 
 import argparse
@@ -98,6 +100,25 @@ def load_state(path: Path) -> tuple[dict, dict]:
     return doc, seen
 
 
+def check_state_target(path: Path) -> str | None:
+    """Return why a state file may not be written at `path`, or None if it may.
+
+    `.claude/settings.json` pre-approves this tool and job_key.py with any
+    arguments, so where they may write is part of that permission: a .json file
+    inside the repo's job_scraper/, the folder the history lives in. Reading is
+    not limited.
+    """
+    if path.suffix != ".json":
+        return "must name a .json file"
+    if path.is_symlink():
+        return "must not be a symlink"
+    try:
+        inside = path.resolve().parent.is_relative_to(STATE.parent.resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    return None if inside else "must be inside this repo's job_scraper/"
+
+
 def save_state(path: Path, doc: dict) -> None:
     """Atomic replace: a half-written seen_jobs.json loses the scrape history."""
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".seen_jobs.", suffix=".tmp")
@@ -151,15 +172,24 @@ def norm(text) -> str:
     )
 
 
-def tracker_rows(path: Path) -> list[dict]:
-    """Every tracker row, or none when there is no tracker yet."""
+def read_tracker_rows(path: Path) -> list[dict]:
+    """Every tracker row, or none when there is no tracker yet.
+
+    Raises UnicodeDecodeError on a tracker that is not UTF-8, so each caller
+    decides whether that stops it (tracker_rows) or only costs a marker (apply).
+    """
     if not path.is_file():
         return []
     import csv
 
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def tracker_rows(path: Path) -> list[dict]:
+    """Every tracker row, or none when there is no tracker yet."""
     try:
-        with path.open(encoding="utf-8-sig", newline="") as fh:
-            return list(csv.DictReader(fh))
+        return read_tracker_rows(path)
     except UnicodeDecodeError:
         # A spreadsheet's plain "CSV" save writes the ANSI code page (cp1252 on
         # most Western installs), so any accented company name stops decoding.
@@ -302,8 +332,9 @@ def cmd_candidates(args) -> int:
     rows = tracker_rows(args.tracker)
     excluded = pairs_from_rows(rows)
     prior_by_company = latest_by_company(rows)
+    today = args.today
 
-    selected, skipped_tracker = [], 0
+    selected, past_deadline, skipped_tracker = [], [], 0
     for key, entry in seen.items():
         status = entry.get("status")
         if args.all:
@@ -314,6 +345,15 @@ def cmd_candidates(args) -> int:
         if (norm(entry.get("company")), norm(entry.get("title"))) in excluded:
             skipped_tracker += 1
             continue
+        # Without --all, leave out new/unreachable entries whose stored ISO
+        # deadline has already passed so they do not consume --limit slots or
+        # fetches; missing or unparseable deadlines stay eligible, and --all
+        # keeps them so extended deadlines can still be re-checked.
+        if not args.all:
+            parsed = parse_iso(entry.get("deadline"))
+            if parsed is not None and parsed < today:
+                past_deadline.append(key)
+                continue
         if args.focus:
             haystack = " ".join(
                 [str(entry.get("title") or ""), str(entry.get("company") or "")]
@@ -351,6 +391,7 @@ def cmd_candidates(args) -> int:
                 "selected": selected,
                 "deferred": max(0, eligible - len(selected)),
                 "excluded_by_tracker": skipped_tracker,
+                "past_deadline": past_deadline,
                 "total_entries": len(seen),
             },
             indent=2,
@@ -369,15 +410,19 @@ def cmd_sweep(args) -> int:
 
     expired, closing, unparseable, checked = [], [], [], 0
     for key, entry in seen.items():
-        if entry.get("status") != "ranked" or key in exclude:
+        status = entry.get("status")
+        if status not in ("ranked", "new", "unreachable") or key in exclude:
             continue
-        checked += 1
+        is_ranked = status == "ranked"
+        if is_ranked:
+            checked += 1
         raw = entry.get("deadline")
         if raw in (None, ""):
             continue
         parsed = parse_iso(raw)
         if parsed is None:
-            unparseable.append({"key": key, "portal": entry.get("portal"), "deadline": raw})
+            if is_ranked:
+                unparseable.append({"key": key, "portal": entry.get("portal"), "deadline": raw})
             continue
         row = {
             "key": key,
@@ -387,23 +432,26 @@ def cmd_sweep(args) -> int:
             "deadline": raw,
         }
         if parsed < today:
-            expired.append(row)
-        elif (parsed - today).days <= URGENT_DAYS:
+            expired.append({**row, "previous_status": status})
+        elif is_ranked and (parsed - today).days <= URGENT_DAYS:
             closing.append(row)
 
     if args.write and expired:
         for row in expired:
-            seen[row["key"]]["status"] = "expired"
+            entry = seen[row["key"]]
+            entry["status"] = "expired"
+            for field in (*RETRY_FIELDS, "expired_reason"):
+                entry.pop(field, None)
         save_state(args.state, doc)
 
     print(
         json.dumps(
             {
                 "swept": checked,
-                "newly_expired": expired,
                 "closing_soon": sorted(closing, key=lambda r: r["deadline"]),
                 "unparseable_deadlines": unparseable,
                 "written": bool(args.write and expired),
+                "newly_expired": expired,
             },
             indent=2,
             ensure_ascii=False,
@@ -448,6 +496,29 @@ def cmd_apply(args) -> int:
         results = results.get("results", [])
     if not isinstance(results, list):
         sys.exit("results file must be a JSON array of scoring objects")
+
+    # Step 5 builds the report from this output alone, so rule 8's marker has to
+    # arrive here too: the same lookup candidates ran in Step 1, read again
+    # rather than carried across the scoring phase in the model's context.
+    # The marker is report-only, so an unreadable tracker costs the markers,
+    # never the write-back of the scored batch. The read stays before the save:
+    # exiting after it would make a re-run count unreachable attempts twice.
+    try:
+        prior_by_company = latest_by_company(read_tracker_rows(args.tracker))
+    except UnicodeDecodeError:
+        prior_by_company = {}
+        print(
+            f"warning: {args.tracker} is not UTF-8 text - prior_outcome markers skipped;"
+            " re-save it as CSV UTF-8",
+            file=sys.stderr,
+        )
+
+    def with_prior(row: dict, entry: dict) -> dict:
+        """Attach rule 8's marker on a match only, as candidates does."""
+        prior = prior_by_company.get(company_key(entry.get("company")))
+        if prior:
+            row["prior_outcome"] = prior
+        return row
 
     rows, expired, unreachable, gave_up, errors = [], [], [], [], []
     for result in results:
@@ -502,6 +573,9 @@ def cmd_apply(args) -> int:
                 "fetch_attempts": attempts,
                 "last_fetch_error": entry.get("last_fetch_error"),
             }
+            # "Gave up, check manually" is where the user applies by hand, so the
+            # marker travels with these rows too.
+            with_prior(row, entry)
             if attempts >= UNREACHABLE_MAX_ATTEMPTS and now - first >= UNREACHABLE_MIN_SPAN:
                 # The retry fields stay on the entry as its history; `--all`
                 # can still revive it, like any other expired entry.
@@ -595,27 +669,27 @@ def cmd_apply(args) -> int:
         else:
             entry.pop("guard", None)
 
-        rows.append(
-            {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "location": entry.get("location"),
-                "url": entry.get("url"),
-                "score": score,
-                "verdict": entry["rank_verdict"],
-                "location_verdict": entry["location_verdict"],
-                "language_gate": entry["language_gate"],
-                "language_note": entry.get("language_note"),
-                "deadline": entry.get("deadline"),
-                "posted_date": entry.get("posted_date"),
-                "employment_type": entry.get("employment_type"),
-                "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
-                "strengths": entry.get("strengths", []),
-                "gaps": entry.get("gaps", []),
-                "guard": entry.get("guard"),
-            }
-        )
+        row = {
+            "key": key,
+            "title": entry.get("title"),
+            "company": entry.get("company"),
+            "location": entry.get("location"),
+            "url": entry.get("url"),
+            "score": score,
+            "verdict": entry["rank_verdict"],
+            "location_verdict": entry["location_verdict"],
+            "language_gate": entry["language_gate"],
+            "language_note": entry.get("language_note"),
+            "deadline": entry.get("deadline"),
+            "posted_date": entry.get("posted_date"),
+            "employment_type": entry.get("employment_type"),
+            "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
+            "strengths": entry.get("strengths", []),
+            "gaps": entry.get("gaps", []),
+            "guard": entry.get("guard"),
+        }
+        # Only on a match, as in candidates, so every other row is unchanged.
+        rows.append(with_prior(row, entry))
 
     if not args.dry_run:
         save_state(args.state, doc)
@@ -682,10 +756,15 @@ def main() -> int:
 
     app = sub.add_parser("apply", parents=[common], help="write scoring results back and print the ranking")
     app.add_argument("--results", required=True, help="JSON array from the scoring agents")
+    app.add_argument("--tracker", type=Path, default=TRACKER)
     app.add_argument("--dry-run", action="store_true")
     app.set_defaults(func=cmd_apply)
 
     args = ap.parse_args()
+    if (args.command == "apply" and not args.dry_run) or (args.command == "sweep" and args.write):
+        reason = check_state_target(args.state)
+        if reason:
+            ap.error(f"cannot write --state {args.state}: it {reason}")
     return args.func(args)
 
 
