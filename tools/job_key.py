@@ -45,8 +45,9 @@ keys and legacy three-part keys are reported by the audit, not renamed. It
 writes only inside this repo's job_scraper/; a plain `--audit` reads any path.
 
 Exit 0 when a key is produced, or when an audit finds nothing. Exit 1 when an
-audit finds violations. Exit 2 on a usage error, or a `--migrate` path outside
-job_scraper/.
+audit finds violations or cannot read the file, or when the backup name is
+taken. Exit 2 on a usage error, or a `--migrate` path that may not be written
+(see check_state_target in rank_state.py).
 """
 
 import argparse
@@ -61,6 +62,7 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rank_state import check_state_target
 
 ROOT = Path(__file__).resolve().parent.parent
