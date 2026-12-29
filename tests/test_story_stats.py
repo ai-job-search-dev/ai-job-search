@@ -236,6 +236,29 @@ class StoryStatsTests(unittest.TestCase):
             "postings_scanned", "postings_scored", "portals_used", "applications", "interviews",
             "offers", "hired", "days_to_hire", "days_basis", "notes"})
 
+    def test_cli_root_with_glob_characters_uses_only_its_own_archives(self):
+        normal = Path(self.tmp) / "ordinary"
+        special = Path(self.tmp) / "Job search [2026]"
+        for root in (normal, special):
+            root.mkdir()
+            make_fork(root, tracker_rows=[("Acme", "Engineer", "hired", "2026-01-01")],
+                      outcomes={"acme_engineer": "**Date resolved:** 2026-02-01\n"})
+
+        def run(root):
+            result = subprocess.run([sys.executable, "tools/story_stats.py", "--root", str(root)],
+                                    cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+
+        expected = run(normal)
+        self.assertEqual((expected["days_to_hire"], expected["days_basis"]), (31, "hire"))
+        self.assertEqual(run(special), expected)
+        sibling = Path(self.tmp) / "Job search 2"
+        sibling.mkdir()
+        make_fork(sibling, tracker_rows=[("Acme", "Engineer", "hired", "2026-01-01")],
+                  outcomes={"acme_engineer": "**Date resolved:** 2026-03-01\n"})
+        self.assertEqual(run(special), expected)
+        self.assertEqual(report_data.load(special)["rows"][0]["_a"], "acme_engineer")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -122,7 +122,7 @@ def load(root="."):
     # ponytail: a re-application to the same company + role shares the earlier one's folder (and
     # ticks); the naming rule gives them one name, so it cannot be told apart here.
     arch = {}
-    for d in sorted(glob.glob(os.path.join(root, "documents/applications/*/"))):
+    for d in sorted(glob.glob(os.path.join(glob.escape(os.fspath(root)), "documents/applications/*/"))):
         f = os.path.join(d, "outcome.md")
         try:
             txt = open(f, encoding="utf-8").read() if os.path.exists(f) else ""
