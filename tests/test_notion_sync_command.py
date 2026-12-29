@@ -106,7 +106,7 @@ class NotionSyncCommandSpec(unittest.TestCase):
 
     @unittest.skipUnless(
         _HAVE_YAML,
-        "PyYAML not installed (the CI Python-test job omits it; the lint job runs lint_skills.py directly)",
+        "PyYAML not installed (it is in the dev group: uv run)",
     )
     def test_lint_skills_passes(self):
         result = subprocess.run(

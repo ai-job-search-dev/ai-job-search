@@ -1,6 +1,6 @@
 """The weekly release workflow can't run offline, so pin its safety properties.
 
-The version itself comes from commitizen (`cz bump --get-next`, .cz.toml).
+The version itself comes from commitizen (`cz bump --get-next`, pyproject.toml).
 """
 import unittest
 from pathlib import Path

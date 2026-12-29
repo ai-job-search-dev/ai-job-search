@@ -74,10 +74,14 @@ def over_time(timeline):
     step = -(-len(pairs) // 7)  # at most ~7 axis labels
     parts = [f"<svg class='chart' viewBox='0 0 {width} {h}' role='img' aria-label='Applications per {unit}: "
              + E(", ".join(f"{name(p)} {c}" for p, c in pairs)) + "'>"]
-    for g in (0, 0.5, 1):
-        y = base - (base - 12) * g
+    # Integer tick values placed at their exact data heights: avoids a duplicate
+    # "0" tick when mx == 1 (round(0.5) == 0) and keeps the middle gridline
+    # aligned with bar tops when mx is odd (e.g. mx == 3).
+    ticks = (0, mx) if mx < 2 else (0, mx // 2, mx)
+    for v in ticks:
+        y = base - (base - 12) * v / mx
         parts.append(f"<line x1='{left}' x2='{width}' y1='{y:.1f}' y2='{y:.1f}' class='grid'/>"
-                     f"<text x='{left - 6}' y='{y + 4:.1f}' class='tick' text-anchor='end'>{round(mx * g)}</text>")
+                     f"<text x='{left - 6}' y='{y + 4:.1f}' class='tick' text-anchor='end'>{v}</text>")
     for i, (p, c) in enumerate(pairs):
         x = left + i * col + (col - bw) / 2
         bh = (base - 12) * c / mx

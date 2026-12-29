@@ -1,0 +1,9 @@
+# Docker does not read .gitignore. The smoke build only needs the example
+# documents and the PDF verifier, so allowlist those and exclude everything
+# else (personal files, secrets, dependencies, git history).
+*
+!cv/main_example.tex
+!cover_letters/cover_example.tex
+!cover_letters/cover.cls
+!cover_letters/OpenFonts/fonts/**
+!tools/verify_pdf.py

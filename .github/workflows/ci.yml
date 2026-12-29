@@ -46,23 +46,24 @@ jobs:
   lint:
     name: Lint skills, commands, settings
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
-      - run: pip install pyyaml
-      - run: python tools/lint_skills.py
+      - run: uv run --locked tools/lint_skills.py
       - name: Framework version guard (upstream template only)
         if: github.repository == 'ai-job-search-dev/ai-job-search'
-        run: python tools/check_framework_version.py
+        run: uv run --locked tools/check_framework_version.py
 
   security-guards:
     name: Security guards (permissions, gitignore, manifests)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -75,6 +76,7 @@ jobs:
   actions-lock:
     name: Actions lockfile
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -85,6 +87,7 @@ jobs:
     name: Python tool tests (Python ${{ matrix.python-version }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -93,12 +96,24 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install Excel integration test dependency
-        run: python -m pip install openpyxl==3.1.5
-      - run: python -m unittest discover -s tests -t . -v
+      - run: uv run --locked python -m unittest discover -s tests -t . -v
+
+  python-tests-no-dev:
+    name: Python tool tests (without dev packages)
+    needs: [lint, security-guards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv run --locked --no-default-groups --extra salary python -m unittest discover -s tests -t . -v
 
   python-tests-windows:
     # Linux-green says nothing about Windows file locking, console encodings or
@@ -109,18 +124,17 @@ jobs:
     name: Python tool tests (Windows, Python 3.14)
     needs: [lint, security-guards]
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.14"
-      - name: Install Excel integration test dependency
-        run: python -m pip install openpyxl==3.1.5
       - name: Run the suite under Git Bash
         shell: bash
-        run: python -m unittest discover -s tests -t . -v
+        run: uv run --locked python -m unittest discover -s tests -t . -v
 
   dependency-review:
     name: Dependency review
@@ -132,6 +146,7 @@ jobs:
     # Settings -> Advanced Security activates the real check on any repo.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -156,94 +171,46 @@ jobs:
           fail-on-severity: high
 
   latex-smoke:
-    # Two legs. texlive/texlive:latest tracks current TeX Live (moderncv 2.5+);
-    # debian:bookworm compiles on apt-packaged TeX Live 2022 with moderncv
-    # 2.3.1 - the environment #242 hit and the one texlive:latest can never
-    # catch a regression in, because it never shipped the old class. The
-    # README's Linux setup path is apt, so both ends of the moderncv range
-    # users actually have stay compiled.
+    # Two legs, built from the Dockerfile targets. texlive/texlive:latest
+    # tracks current TeX Live (moderncv 2.5+); debian:bookworm compiles on
+    # apt-packaged TeX Live 2022 with moderncv 2.3.1 - the environment #242
+    # hit and the one texlive:latest can never catch a regression in, because
+    # it never shipped the old class. The README's Linux setup path is apt, so
+    # both ends of the moderncv range users actually have stay compiled.
     name: Compile example CV and cover letter (${{ matrix.leg.name }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
-    container: ${{ matrix.leg.container }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         leg:
           - name: texlive-latest
-            container: texlive/texlive:latest
           - name: debian-bookworm
-            container: debian:bookworm
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Install apt-packaged TeX Live (bookworm leg)
-        if: matrix.leg.name == 'debian-bookworm'
-        # --no-install-recommends keeps the leg lean, so the two font packages
-        # must then be named explicitly: moderncv loads fontawesome5, which apt
-        # ships in texlive-fonts-extra (lualatex dies fatally without it), and
-        # hyperref's xetex driver probes the pzdr metrics from
-        # texlive-fonts-recommended (the cover letter fails without it).
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+      - name: Build and run smoke tests
+        id: build
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: .github/docker/latex-smoke.Dockerfile
+          target: smoke
+          build-args: |
+            LEG=${{ matrix.leg.name }}
+            UPSTREAM=${{ github.repository == 'ai-job-search-dev/ai-job-search' }}
+          cache-from: type=gha,scope=latex-smoke-${{ matrix.leg.name }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=latex-smoke-${{ matrix.leg.name }}
+          push: false
+          pull: true
+      - name: Annotate build failure
+        if: failure() && steps.build.outcome == 'failure'
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            texlive-luatex texlive-latex-extra texlive-xetex \
-            texlive-fonts-extra texlive-fonts-recommended \
-            poppler-utils python3
-      - name: Install PDF inspection tools
-        run: |
-          if ! command -v pdfinfo >/dev/null || ! command -v pdftotext >/dev/null; then
-            apt-get update
-            apt-get install -y --no-install-recommends poppler-utils
-          fi
-      - name: Compile CV example (lualatex)
-        run: |
-          cd cv
-          lualatex -interaction=nonstopmode -halt-on-error main_example.tex
-          test -f main_example.pdf
-          if grep -q '^!' main_example.log; then
-            echo '::error::lualatex reported errors compiling cv/main_example.tex'
-            grep -A3 '^!' main_example.log
-            exit 1
-          fi
-          # \cventry once sized itself with \maincolumnwidth inside an itemize
-          # item and overflowed the right margin by 1em on every entry.
-          if grep -qF 'Overfull \hbox' main_example.log; then
-            echo '::error::cv/main_example.tex overflows the text width (Overfull \hbox)'
-            grep -F -A2 'Overfull \hbox' main_example.log
-            exit 1
-          fi
-      - name: Compile cover letter example (xelatex)
-        run: |
-          cd cover_letters
-          xelatex -interaction=nonstopmode -halt-on-error cover_example.tex
-          test -f cover_example.pdf
-          if grep -q '^!' cover_example.log; then
-            echo '::error::xelatex reported errors compiling cover_letters/cover_example.tex'
-            grep -A3 '^!' cover_example.log
-            exit 1
-          fi
-      - name: Verify extractable PDF text
-        run: |
-          python3 tools/verify_pdf.py cv/main_example.pdf --min-chars 100
-          python3 tools/verify_pdf.py cover_letters/cover_example.pdf --min-chars 100
-      - name: Assert stock PDF structure (upstream template only)
-        if: github.repository == 'ai-job-search-dev/ai-job-search'
-        run: |
-          python3 tools/verify_pdf.py cv/main_example.pdf \
-            --pages 2 \
-            --ascii-dates \
-            --contains '[your.email@example.com]' \
-            --contains 'linkedin.com/in/your-profile' \
-            --contains 'github.com/your-username' \
-            --contains 'Professional Experience' \
-            --contains 'Achievement'
-          python3 tools/verify_pdf.py cover_letters/cover_example.pdf \
-            --pages 1 \
-            --contains 'your.email@example.com' \
-            --contains 'linkedin.com/in/yourprofile' \
-            --contains 'Dear [Hiring Manager / Team]'
+          echo '::error title=LaTeX smoke build::Docker build failed; see the "Build and run smoke tests" step log.'
 
   discover-clis:
     # The matrix is discovered, not hardcoded, so a portal CLI a fork copies in
@@ -253,6 +220,7 @@ jobs:
     # so the matrix is empty there and cli-checks is skipped.
     name: Discover portal CLIs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tools: ${{ steps.list.outputs.tools }}
     steps:
@@ -261,6 +229,7 @@ jobs:
           persist-credentials: false
       - id: list
         run: |
+          set -o pipefail
           tools='[]'
           if [ -d .agents/skills ]; then
             tools=$(find .agents/skills -mindepth 3 -maxdepth 3 -path '*/cli/package.json' \
@@ -274,6 +243,7 @@ jobs:
     needs: [discover-clis, lint, security-guards]
     if: needs.discover-clis.outputs.tools != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -283,6 +253,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: .bun-version
       - run: bun install --ignore-scripts
         working-directory: .agents/skills/${{ matrix.tool }}/cli
       - run: bun run typecheck
@@ -293,7 +265,7 @@ jobs:
         env:
           TOOL: ${{ matrix.tool }}
         run: |
-          if find tests -type f -name '*.test.ts' | grep -q .; then
+          if [ -n "$(find tests -type f -name '*.test.ts' -print -quit)" ]; then
             bun test
           else
             echo "No Bun tests found for $TOOL; skipping"
@@ -307,6 +279,7 @@ jobs:
     needs: [discover-clis, cli-checks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - env:
           DISCOVER: ${{ needs.discover-clis.result }}
@@ -320,6 +293,7 @@ jobs:
     name: Placeholder integrity (upstream template only)
     if: github.repository == 'ai-job-search-dev/ai-job-search'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
