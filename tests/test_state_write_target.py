@@ -115,6 +115,18 @@ class StateWriteTarget(unittest.TestCase):
         link_directory(self.root / "job_scraper" / "linked", self.elsewhere)
         self.assert_refused("job_scraper/linked/seen_jobs.json", outside)
 
+    def test_a_link_loop_is_refused_without_a_traceback(self):
+        loop = self.root / "job_scraper" / "loop"
+        try:
+            loop.symlink_to("loop")
+        except OSError as exc:  # Windows without Developer Mode or admin rights (WinError 1314)
+            self.skipTest(f"cannot create symlinks here: {exc}")
+        for command, argv in self.writes_to("job_scraper/loop/seen_jobs.json").items():
+            with self.subTest(command=command):
+                proc = self.run_tool(*argv)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn("Traceback", proc.stderr)
+
     def occupy_backup_names(self, occupy):
         """Take every backup name --migrate could pick in the next minute."""
         start = datetime.now()
@@ -122,10 +134,9 @@ class StateWriteTarget(unittest.TestCase):
             stamp = start + timedelta(seconds=second)
             occupy(self.state.with_name(f"{self.state.name}.bak-{stamp:%Y%m%d-%H%M%S}"))
 
-    def assert_migrate_stops_at_the_backup(self, taken):
+    def assert_migrate_stops_at_the_backup(self):
         before = self.state.read_bytes()
         proc = self.run_tool("job_key.py", "--audit", "--migrate")
-        self.assertEqual(taken.read_text(encoding="utf-8"), "keep")
         self.assertEqual(self.state.read_bytes(), before, "no rewrite without a backup")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("already exists", proc.stderr)
@@ -133,19 +144,19 @@ class StateWriteTarget(unittest.TestCase):
 
     def test_the_backup_does_not_follow_a_link(self):
         self.write_jobs(self.state)
-        outside = self.elsewhere / "notes.txt"
-        outside.write_text("keep", encoding="utf-8")
+        outside = self.elsewhere / "absent.txt"
         try:
             self.occupy_backup_names(lambda path: path.is_symlink() or path.symlink_to(outside))
         except OSError as exc:  # Windows without Developer Mode or admin rights (WinError 1314)
             self.skipTest(f"cannot create symlinks here: {exc}")
-        self.assert_migrate_stops_at_the_backup(outside)
+        self.assert_migrate_stops_at_the_backup()
+        self.assertFalse(outside.exists(), "a dangling link is not written through either")
 
     def test_the_backup_does_not_replace_a_file(self):
         self.write_jobs(self.state)
         names = []
         self.occupy_backup_names(lambda path: (names.append(path), path.write_text("keep", encoding="utf-8")))
-        self.assert_migrate_stops_at_the_backup(names[0])
+        self.assert_migrate_stops_at_the_backup()
         self.assertEqual({name.read_text(encoding="utf-8") for name in names}, {"keep"})
 
     def test_read_only_use_takes_any_path(self):

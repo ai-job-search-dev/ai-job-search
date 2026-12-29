@@ -33,9 +33,10 @@ Usage:
   python3 tools/rank_state.py sweep [--write] [--exclude KEY,KEY]
   python3 tools/rank_state.py apply --results results.json [--dry-run] [--now ISO-DATETIME]
 
-Both subcommands print JSON on stdout. Exit 0 on success, 1 on a usage or
-state error, or on `apply` when any result could not be written, 2 when a write
-was asked for outside this repo's job_scraper/ (see check_state_target).
+Both subcommands print JSON on stdout. Exit 0 on success, 1 when a file
+it needs cannot be used, or on `apply` when any result could not be written, 2
+on a usage error or a --state path that may not be written (see
+check_state_target).
 """
 
 import argparse
@@ -111,9 +112,11 @@ def check_state_target(path: Path) -> str | None:
         return "must name a .json file"
     if path.is_symlink():
         return "must not be a symlink"
-    if not path.resolve().parent.is_relative_to(STATE.parent.resolve()):
-        return "must be inside this repo's job_scraper/"
-    return None
+    try:
+        inside = path.resolve().parent.is_relative_to(STATE.parent.resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    return None if inside else "must be inside this repo's job_scraper/"
 
 
 def save_state(path: Path, doc: dict) -> None:
