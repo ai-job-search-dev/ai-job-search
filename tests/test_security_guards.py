@@ -1597,6 +1597,17 @@ class ManifestGuardTests(GuardRepoFixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn("workspaces", result.stdout)
 
+    def test_root_workspaces_fails(self):
+        self.write_manifest({"workspaces": [".agents/skills/*/cli"]}, path=self.root / "package.json")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("workspaces", result.stdout)
+
+    def test_root_manifest_without_workspaces_passes(self):
+        self.write_manifest({"scripts": {"prepare": "echo test"}}, path=self.root / "package.json")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_install_config_file_beside_manifest_fails(self):
         for name, body in (("bunfig.toml", '[install]\nregistry = "https://registry.example/"\n'),
                            (".npmrc", "registry=https://registry.example/\n")):
@@ -1671,6 +1682,72 @@ class ManifestGuardTests(GuardRepoFixture):
         self.manifest.unlink()
         result = run_guards(self.root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class LockfileGuardTests(GuardRepoFixture):
+    ZOD = ["zod@4.6.7", "", {}, "sha512-abc=="]
+
+    def lock(self, packages, **extra):
+        data = {"lockfileVersion": 2, "configVersion": 1, "workspaces": {}, "packages": packages, **extra}
+        return json.dumps(data, indent=2).replace("\n  }", ",\n  }")
+
+    def assert_lockfile_fails(self, text, needle, name="bun.lock"):
+        lockfile = self.manifest.parent / name
+        lockfile.write_text(text, encoding="utf-8")
+        result = run_guards(self.root)
+        lockfile.unlink()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("example-search/cli/" + name, result.stdout.replace("\\", "/"))
+        self.assertIn(needle, result.stdout)
+
+    def test_registry_packages_pass(self):
+        text = self.lock({"zod": self.ZOD, "image-q/@types/node": ["@types/node@16.9.1", "", {}, "sha512-abc=="]})
+        (self.manifest.parent / "bun.lock").write_text(text, encoding="utf-8")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_package_from_elsewhere_fails(self):
+        cases = {
+            "registry url": ["zod@4.6.7", "https://registry.example/zod.tgz", {}, "sha512-abc=="],
+            "tarball": ["zod@https://registry.example/zod.tgz", {}, "sha512-abc=="],
+            "git": ["zod@github:example/zod#abc", {}, "example-zod-abc"],
+            "alias": ["other@4.6.7", "", {}, "sha512-abc=="],
+            "no integrity": ["zod@4.6.7", "", {}, ""],
+            "malformed metadata": ["zod@4.6.7", "", "x", "sha512-abc=="],
+        }
+        for name, entry in cases.items():
+            with self.subTest(name):
+                self.assert_lockfile_fails(self.lock({"zod": entry}), "'zod' is not a plain npm registry version")
+
+    def test_scoped_package_swapped_for_its_unscoped_namesake_fails(self):
+        for key in ("@bunli/utils", "zod/@bunli/utils"):
+            with self.subTest(key):
+                self.assert_lockfile_fails(
+                    self.lock({key: ["utils@0.3.1", "", {}, "sha512-abc=="]}),
+                    f"{key!r} is not a plain npm registry version",
+                )
+
+    def test_escaped_url_fails(self):
+        text = self.lock({"zod": ["zod@4.6.7", "URL", {}, "sha512-abc=="]})
+        self.assert_lockfile_fails(
+            text.replace("URL", r"\u0068ttps://registry.example/zod.tgz"), "'zod' is not a plain npm registry version"
+        )
+
+    def test_unreviewed_key_fails(self):
+        self.assert_lockfile_fails(self.lock({"zod": self.ZOD}, overrides={"zod": "1.0.0"}), "overrides")
+
+    def test_unparseable_lockfile_fails(self):
+        for text in ("{", "[]", '{"packages": []}', '{"packages": {}, "packages": {}}'):
+            with self.subTest(text):
+                self.assert_lockfile_fails(text, "not a bun.lock")
+
+    def test_lockfile_in_another_letter_case_is_checked(self):
+        self.assert_lockfile_fails("{", "not a bun.lock", name="BUN.LOCK")
+
+    def test_other_lockfiles_fail(self):
+        for name in ("bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Yarn.lock"):
+            with self.subTest(name):
+                self.assert_lockfile_fails("", "is forbidden", name=name)
 
 
 class TrackedNodeModulesTests(GuardRepoFixture):
