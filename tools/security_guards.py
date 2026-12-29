@@ -37,10 +37,14 @@ Checks:
    do not read it. A .gitignore must be UTF-8.
 3. .agents/**/package.json — no npm/bun lifecycle scripts (preinstall,
    install, postinstall, preprepare, prepare, postprepare, prepack), no
-   trustedDependencies, no workspaces, and no bunfig.toml or .npmrc anywhere
-   in the repo outside node_modules. Catches code execution smuggled into
-   `bun install`, a registry swap, and a root bunfig.toml whose `preload`
-   would run before every portal CLI.
+   trustedDependencies, no workspaces (nor in a root package.json), and no
+   bunfig.toml or .npmrc anywhere in the repo outside node_modules. Catches
+   code execution smuggled into `bun install`, a registry swap, and a root
+   bunfig.toml whose `preload` would run before every portal CLI. Every
+   package in a bun.lock under .agents must be a plain npm registry version,
+   and no other lockfile, pnpm-workspace.yaml or symlink may sit there.
+   Catches a lockfile that swaps a package for a URL, a git repo or another
+   package.
 4. Skill and command frontmatter — every `allowed-tools` entry in
    .claude/skills/*/SKILL.md, .agents/skills/*/SKILL.md and
    .claude/commands/**/*.md must be in ALLOWED_SKILL_TOOLS (a portal skill may
@@ -308,6 +312,13 @@ FORBIDDEN_SCRIPTS = {
 # anywhere in the repo (check_install_config_files).
 FORBIDDEN_MANIFEST_KEYS = {"trustedDependencies", "workspaces"}
 INSTALL_CONFIG_FILES = ("bunfig.toml", ".npmrc")
+OTHER_LOCKFILES = {
+    "bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml"
+}
+LOCKFILE_IS_OPTIONAL = "A portal here needs no bun.lock, so deleting it clears this error."
+LOCKFILE_KEYS = {"lockfileVersion", "configVersion", "workspaces", "packages"}
+TRAILING_COMMA = re.compile(r",(?=\s*[}\]])")
+REGISTRY_PACKAGE = re.compile(r"((?:@[\w.-]+/)?[\w.-]+)@\d+\.\d+\.\d+[\w.+-]*")
 
 # The exact `allowed-tools` entries a skill or command frontmatter may carry.
 # Claude Code pre-approves these for the turn that invokes the skill, with no
@@ -1002,11 +1013,38 @@ def check_subdirectory_gitignores() -> None:
                 )
 
 
+def _agents_paths() -> list[Path]:
+    """.agents, in any letter case, and everything under it outside node_modules. Follows no symlink."""
+    paths = [p for p in ROOT.iterdir() if p.name.casefold() == ".agents"]
+    for top in [p for p in paths if not p.is_symlink()]:
+        for dirpath, dirnames, filenames in os.walk(top):
+            dirnames[:] = [d for d in dirnames if d != "node_modules"]
+            paths += [Path(dirpath) / name for name in dirnames + filenames if name != "node_modules"]
+    return sorted(paths)
+
+
+def _agents_files(names: set[str]) -> list[Path]:
+    """Files under .agents with one of these names.
+
+    Folder and file names count in any letter case: a Windows or macOS checkout
+    opens BUN.LOCK as bun.lock and puts cli/ and CLI/ in one folder.
+    """
+    return [p for p in _agents_paths() if p.name.casefold() in names]
+
+
+def check_agents_symlinks() -> None:
+    for path in _agents_paths():
+        if path.is_symlink():
+            errors.append(
+                f"{path.relative_to(ROOT)}: a symlink is forbidden for portals - it can lead "
+                "somewhere else on a Windows or macOS checkout, and this guard does not look behind "
+                "a linked folder, so a manifest or lockfile there would go unread. Commit the file "
+                "or folder itself."
+            )
+
+
 def check_package_manifests() -> None:
-    manifests = [
-        p for p in ROOT.glob(".agents/**/package.json") if "node_modules" not in p.parts
-    ]
-    for manifest in manifests:
+    for manifest in _agents_files({"package.json"}):
         relpath = manifest.relative_to(ROOT)
         try:
             data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -1035,6 +1073,85 @@ def check_package_manifests() -> None:
             errors.append(
                 f"{relpath}: workspaces is forbidden - each workspace package brings its own "
                 "lifecycle scripts, which this check never reads, into `bun install`."
+            )
+
+
+def _reject_duplicate_keys(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate keys; bun and this guard disagree on which wins")
+    return data
+
+
+def _from_registry(key: str, entry) -> bool:
+    """Whether a bun.lock entry is `["<name>@<version>", "", {...}, "sha512-..."]`.
+
+    The second field is empty for the default registry and a URL otherwise. The
+    key is the package's place in node_modules, so its last name, scope
+    included, must be the same: `@bunli/utils` is not `utils`.
+    """
+    if not (isinstance(entry, list) and len(entry) == 4 and isinstance(entry[0], str)):
+        return False
+    if not isinstance(entry[2], dict):
+        return False
+    match = REGISTRY_PACKAGE.fullmatch(entry[0])
+    return bool(
+        match
+        and re.search(r"(@[^/]+/)?[^/]*$", key).group() == match.group(1)
+        and entry[1] == ""
+        and str(entry[3]).startswith("sha512-")
+    )
+
+
+def _check_bun_lock(lockfile: Path) -> None:
+    relpath = lockfile.relative_to(ROOT)
+    try:
+        data = json.loads(
+            TRAILING_COMMA.sub("", lockfile.read_text(encoding="utf-8")),
+            object_pairs_hook=_reject_duplicate_keys,
+        )
+        unknown = sorted(set(data) - LOCKFILE_KEYS)
+        packages = data["packages"].items()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        errors.append(f"{relpath}: unreadable or not a bun.lock: {exc!r}")
+        return
+    if unknown:
+        errors.append(f"{relpath}: unreviewed top-level key(s) {unknown}. {LOCKFILE_IS_OPTIONAL}")
+    for key, entry in packages:
+        if not _from_registry(key, entry):
+            errors.append(
+                f"{relpath}: {key!r} is not a plain npm registry version of that package. "
+                "A URL, git repo or alias, a dependency's own alias included, makes "
+                f"`bun install` fetch something other than the package it names. {LOCKFILE_IS_OPTIONAL}"
+            )
+
+
+def check_lockfiles() -> None:
+    """A portal needs no bun.lock, but one beside its manifest decides what `bun install` fetches."""
+    for path in _agents_files({"bun.lock"} | OTHER_LOCKFILES):
+        name = path.name.casefold()
+        if name == "bun.lock":
+            _check_bun_lock(path)
+        else:
+            errors.append(
+                f"{path.relative_to(ROOT)}: a {name} under .agents is forbidden - "
+                "without a bun.lock, `bun install` can take package versions and "
+                "download addresses from it, and this guard only reads bun.lock."
+            )
+
+
+def check_root_workspaces() -> None:
+    """With `workspaces` in a root package.json, `bun install` in a portal can use the root lockfile."""
+    for manifest in sorted(p for p in ROOT.iterdir() if p.name.casefold() == "package.json"):
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{manifest.name}: unreadable or invalid JSON: {exc}")
+            continue
+        if isinstance(data, dict) and "workspaces" in data:
+            errors.append(
+                f"{manifest.name}: workspaces is forbidden at the repo root - it can make `bun install` in a "
+                "portal use the root lockfile, which this guard never reads."
             )
 
 
@@ -1202,7 +1319,10 @@ def main() -> int:
     check_permissions()
     check_gitignore()
     check_subdirectory_gitignores()
+    check_agents_symlinks()
     check_package_manifests()
+    check_lockfiles()
+    check_root_workspaces()
     check_install_config_files()
     check_tracked_paths()
     check_skill_tool_grants()
@@ -1214,7 +1334,8 @@ def main() -> int:
         return 1
     print(
         "security_guards: OK (permissions allowlist, hooks allowlist, gitignore rules, "
-        "no symlinked .gitignore, package manifests, no bunfig.toml/.npmrc, no tracked node_modules, "
+        "no symlinked .gitignore, package manifests, lockfiles, "
+        "no symlinks under .agents, no bunfig.toml/.npmrc, no tracked node_modules, "
         "settings.local.json, non-directory or aliased .claude, skill/command allowed-tools, "
         "load-time commands, agent tools and modes)"
     )
