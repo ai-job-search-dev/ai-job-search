@@ -1,5 +1,5 @@
 ---
-framework_version: 1.0.0
+framework_version: 1.0.1
 ---
 
 # Interview Preparation Guide
@@ -110,4 +110,5 @@ When the user asks for interview practice:
 4. Include 1-2 behavioral questions using the competencies from the job posting
 5. End with a tough question or curveball
 6. After each answer, give brief feedback: what worked, what to sharpen
-7. Suggest which STAR example would work best for each question
+7. If an answer takes personal credit for a team result or adds a figure the prep pack does not support, ask what the candidate did or how they measured it. Let them retry the same question before suggesting an example. Accept a genuine clarification. If the detail is unknown, practise the answer without it.
+8. Suggest which STAR example would work best for each question
