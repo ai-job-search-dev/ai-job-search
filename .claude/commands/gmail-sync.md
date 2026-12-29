@@ -64,7 +64,7 @@ For each returned thread, inspect its messages' IDs against `state.processed_mes
 
 ## Step 5: Classify Each Unprocessed Message
 
-For each new message, first try to match it to one open application: compare the normalized sender domain / display name / subject / body against the normalized company names from Step 3. No confident match (company genuinely absent, or ambiguous between two tracked companies) → do not propose a write; record it in the Step 6 summary as "unmatched" and move to the next message.
+For each new message, first try to match it to one open application: compare the normalized sender domain / display name / subject / body against the normalized company names from Step 3. No confident match (company genuinely absent, or ambiguous between two tracked companies) → do not propose a write; record it in the Step 6 summary as "unmatched" and move to the next message. On a run with a company argument, still compare each message with every open application from Step 2.3, not only the filtered ones: a message that is ambiguous between the named company and another tracked one is unmatched on this run too.
 
 For a matched message, classify by content (require the signal phrase in the subject or the first few lines - a company name appearing only deep in a forwarded thread or newsletter footer is not a signal):
 
@@ -144,6 +144,8 @@ Rows the user skipped are left untouched - no tracker write, no `outcome.md` wri
 ## Step 8: Update State
 
 Add every message ID processed this run - approved, skipped, unmatched, or filtered as noise - to `gmail_sync/state.json`'s `processed_message_ids`, and set `last_sync` to today's date. This makes re-running idempotent - the same email never produces a duplicate proposal, tracker note, or Notes entry.
+
+**With a company argument**, add only the IDs of messages matched to that company's application(s), never an unmatched one, and leave `last_sync` unchanged. Step 3's query still returns ATS and labelled mail from other employers; on this run it is unmatched only because Step 2 filtered their applications out. Storing those IDs, or moving the shared lookback date past mail this run never searched for, would hide another company's reply from the next full run.
 
 ---
 
