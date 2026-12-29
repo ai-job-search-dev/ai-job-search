@@ -1760,6 +1760,12 @@ class LockfileGuardTests(GuardRepoFixture):
     def test_unreviewed_key_fails(self):
         self.assert_lockfile_fails(self.lock({"zod": self.ZOD}, overrides={"zod": "1.0.0"}), "overrides")
 
+    def test_error_says_the_lockfile_is_optional(self):
+        alias = {"string-width-cjs": ["string-width@4.2.3", "", {}, "sha512-abc=="]}
+        for text in (self.lock(alias), self.lock({"zod": self.ZOD}, overrides={"zod": "4.6.7"})):
+            with self.subTest(text):
+                self.assert_lockfile_fails(text, "deleting it clears this error")
+
     def test_unparseable_lockfile_fails(self):
         for text in ("{", "[]", '{"packages": []}', '{"packages": {}, "packages": {}}'):
             with self.subTest(text):
@@ -1769,9 +1775,34 @@ class LockfileGuardTests(GuardRepoFixture):
         self.assert_lockfile_fails("{", "not a bun.lock", name="BUN.LOCK")
 
     def test_other_lockfiles_fail(self):
-        for name in ("bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Yarn.lock"):
+        for name in ("bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Yarn.lock",
+                     "pnpm-workspace.yaml"):
             with self.subTest(name):
                 self.assert_lockfile_fails("", "is forbidden", name=name)
+
+    def test_lockfile_in_a_folder_that_differs_only_in_letter_case_fails(self):
+        if (self.root / ".AGENTS").exists():
+            self.skipTest("this file system ignores letter case")
+        text = self.lock({"zod": ["zod@4.6.7", "https://registry.example/zod.tgz", {}, "sha512-abc=="]})
+        for folder in (".agents/skills/example-search/CLI", ".AGENTS/skills/example-search/cli"):
+            for name, body, needle in (("bun.lock", text, "'zod' is not a plain npm registry version"),
+                                       ("yarn.lock", "", "is forbidden")):
+                with self.subTest(folder=folder, name=name):
+                    lockfile = self.root / folder / name
+                    lockfile.parent.mkdir(parents=True, exist_ok=True)
+                    lockfile.write_text(body, encoding="utf-8")
+                    result = run_guards(self.root)
+                    lockfile.unlink()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"{folder}/{name}", result.stdout)
+                    self.assertIn(needle, result.stdout)
+
+    def test_lockfiles_inside_node_modules_are_ignored(self):
+        lockfile = self.manifest.parent / "node_modules" / "some-dep" / "yarn.lock"
+        lockfile.parent.mkdir(parents=True)
+        lockfile.write_text("", encoding="utf-8")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class TrackedNodeModulesTests(GuardRepoFixture):

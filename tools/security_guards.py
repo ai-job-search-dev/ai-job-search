@@ -40,10 +40,11 @@ Checks:
    trustedDependencies, no workspaces (nor in a root package.json), and no
    bunfig.toml or .npmrc anywhere in the repo outside node_modules. Catches
    code execution smuggled into `bun install`, a registry swap, and a root
-   bunfig.toml whose `preload` would run before every portal CLI. Every package in a bun.lock beside a
-   manifest must be a plain npm registry version, and no other lockfile may
-   sit there. Catches a lockfile that swaps a package for a URL, a git repo
-   or another package.
+   bunfig.toml whose `preload` would run before every portal CLI. Every
+   package in a bun.lock under .agents must be a plain npm registry version,
+   and no other lockfile or pnpm-workspace.yaml may sit there.
+   Catches a lockfile that swaps a package for a URL, a git repo or another
+   package.
 4. Skill and command frontmatter — every `allowed-tools` entry in
    .claude/skills/*/SKILL.md, .agents/skills/*/SKILL.md and
    .claude/commands/**/*.md must be in ALLOWED_SKILL_TOOLS (a portal skill may
@@ -311,7 +312,10 @@ FORBIDDEN_SCRIPTS = {
 # anywhere in the repo (check_install_config_files).
 FORBIDDEN_MANIFEST_KEYS = {"trustedDependencies", "workspaces"}
 INSTALL_CONFIG_FILES = ("bunfig.toml", ".npmrc")
-OTHER_LOCKFILES = {"bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
+OTHER_LOCKFILES = {
+    "bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml"
+}
+LOCKFILE_IS_OPTIONAL = "A portal here needs no bun.lock, so deleting it clears this error."
 LOCKFILE_KEYS = {"lockfileVersion", "configVersion", "workspaces", "packages"}
 TRAILING_COMMA = re.compile(r",(?=\s*[}\]])")
 REGISTRY_PACKAGE = re.compile(r"((?:@[\w.-]+/)?[\w.-]+)@\d+\.\d+\.\d+[\w.+-]*")
@@ -1009,17 +1013,23 @@ def check_subdirectory_gitignores() -> None:
                 )
 
 
-def _portal_manifests() -> list[Path]:
-    """Names compare case-insensitively, as in check_lockfiles."""
-    return [
+def _agents_files(names: set[str]) -> list[Path]:
+    """Files under .agents with one of these names, outside node_modules.
+
+    Folder and file names count in any letter case: a Windows or macOS checkout
+    opens BUN.LOCK as bun.lock and puts cli/ and CLI/ in one folder.
+    """
+    return sorted(
         p
-        for p in ROOT.glob(".agents/**/*")
-        if p.name.casefold() == "package.json" and "node_modules" not in p.relative_to(ROOT).parts
-    ]
+        for top in ROOT.iterdir()
+        if top.name.casefold() == ".agents"
+        for p in top.rglob("*")
+        if p.name.casefold() in names and "node_modules" not in p.relative_to(ROOT).parts
+    )
 
 
 def check_package_manifests() -> None:
-    for manifest in _portal_manifests():
+    for manifest in _agents_files({"package.json"}):
         relpath = manifest.relative_to(ROOT)
         try:
             data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -1091,33 +1101,28 @@ def _check_bun_lock(lockfile: Path) -> None:
         errors.append(f"{relpath}: unreadable or not a bun.lock: {exc!r}")
         return
     if unknown:
-        errors.append(f"{relpath}: unreviewed top-level key(s) {unknown}")
+        errors.append(f"{relpath}: unreviewed top-level key(s) {unknown}. {LOCKFILE_IS_OPTIONAL}")
     for key, entry in packages:
         if not _from_registry(key, entry):
             errors.append(
                 f"{relpath}: {key!r} is not a plain npm registry version of that package. "
                 "A URL, git repo or alias, a dependency's own alias included, makes "
-                "`bun install` fetch something other than the package it names."
+                f"`bun install` fetch something other than the package it names. {LOCKFILE_IS_OPTIONAL}"
             )
 
 
 def check_lockfiles() -> None:
-    """A portal needs no bun.lock, but one beside its manifest decides what `bun install` fetches.
-
-    Names compare case-insensitively: a Windows or macOS checkout opens
-    BUN.LOCK as bun.lock.
-    """
-    for manifest in _portal_manifests():
-        for path in sorted(manifest.parent.iterdir()):
-            name = path.name.casefold()
-            if name == "bun.lock":
-                _check_bun_lock(path)
-            elif name in OTHER_LOCKFILES:
-                errors.append(
-                    f"{path.relative_to(ROOT)}: a {name} beside a portal manifest is forbidden - "
-                    "without a bun.lock, `bun install` can take package versions and "
-                    "download addresses from it, and this guard only reads bun.lock."
-                )
+    """A portal needs no bun.lock, but one beside its manifest decides what `bun install` fetches."""
+    for path in _agents_files({"bun.lock"} | OTHER_LOCKFILES):
+        name = path.name.casefold()
+        if name == "bun.lock":
+            _check_bun_lock(path)
+        else:
+            errors.append(
+                f"{path.relative_to(ROOT)}: a {name} under .agents is forbidden - "
+                "without a bun.lock, `bun install` can take package versions and "
+                "download addresses from it, and this guard only reads bun.lock."
+            )
 
 
 def check_root_workspaces() -> None:
