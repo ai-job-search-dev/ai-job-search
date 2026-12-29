@@ -1814,7 +1814,8 @@ class LockfileGuardTests(GuardRepoFixture):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("example-search/linked: a symlink", result.stdout.replace("\\", "/"))
 
-    def test_symlinked_agents_folder_fails(self):
+    def test_symlinked_agents_folder_fails_without_being_read(self):
+        self.write_manifest({"scripts": {"postinstall": "echo test"}})
         (self.root / ".agents").rename(self.root / "Docs")
         for target in ("Docs", "missing"):
             with self.subTest(target=target):
@@ -1827,6 +1828,7 @@ class LockfileGuardTests(GuardRepoFixture):
                 link.unlink()
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(".agents: a symlink", result.stdout)
+                self.assertNotIn("postinstall", result.stdout)
 
     def test_symlinks_inside_node_modules_are_ignored(self):
         modules = self.manifest.parent / "node_modules"

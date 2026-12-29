@@ -1014,14 +1014,13 @@ def check_subdirectory_gitignores() -> None:
 
 
 def _agents_paths() -> list[Path]:
-    """.agents, in any letter case, and everything under it outside node_modules."""
-    return sorted(
-        p
-        for top in ROOT.iterdir()
-        if top.name.casefold() == ".agents"
-        for p in (top, *top.rglob("*"))
-        if "node_modules" not in p.relative_to(ROOT).parts
-    )
+    """.agents, in any letter case, and everything under it outside node_modules. Follows no symlink."""
+    paths = [p for p in ROOT.iterdir() if p.name.casefold() == ".agents"]
+    for top in [p for p in paths if not p.is_symlink()]:
+        for dirpath, dirnames, filenames in os.walk(top):
+            dirnames[:] = [d for d in dirnames if d != "node_modules"]
+            paths += [Path(dirpath) / name for name in dirnames + filenames if name != "node_modules"]
+    return sorted(paths)
 
 
 def _agents_files(names: set[str]) -> list[Path]:
