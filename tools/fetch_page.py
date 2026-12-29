@@ -47,7 +47,8 @@ unescaped, whitespace folded), capped at
 --max-chars (default 6000), after a `--- text ---` line. A saved body that is
 not valid UTF-8 is decoded by the charset the page declares (page_decode.py).
 When the page declares none and only the Content-Type header names it, the
-body is saved re-encoded as UTF-8, since a saved file does not carry the header.
+body is saved re-encoded as UTF-8, since a saved file does not carry the header
+(unless that would take it past the 10 MB limit).
 
 Exit codes: 0 fetched; 1 refused by robots policy (go to escalation step 4);
 2 usage or transport error.
@@ -305,7 +306,9 @@ def main(argv=None) -> int:
                 # A charset named only in the HTTP header is lost once the body is a
                 # file, and posting_guard.py reads the file: save such a body as UTF-8.
                 as_utf8 = utf8_by_header(body.read_bytes(), content_type)
-                if as_utf8 is not None:
+                # Re-encoding can grow a body up to three times; MAX_BYTES holds for the
+                # saved file, so one that would pass it stays as sent.
+                if as_utf8 is not None and len(as_utf8) <= MAX_BYTES:
                     body.write_bytes(as_utf8)
                 os.replace(body, out)
                 status = f"HTTP {code} size={out.stat().st_size}"

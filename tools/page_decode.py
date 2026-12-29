@@ -1,6 +1,6 @@
 """Decode a saved web page by the charset it declares, the way a browser does.
 
-fetch_page.py saves the body exactly as the server sent it. Its readers,
+fetch_page.py saves the body as the server sent it, with one exception below. Its readers,
 `posting_guard.py --html` and `fetch_page.py --text`, decoded that file as
 UTF-8 with replacement, so a posting served in EUC-KR, Shift_JIS or
 windows-1252 reached the gate and the scorer as replacement characters.
@@ -24,6 +24,7 @@ import re
 
 PRESCAN_BYTES = 1024
 HEADER_CHARSET = re.compile(r";\s*charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]+)", re.I)
+TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 META_CHARSET = re.compile(rb"<meta\b[^>]*?charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]+)", re.I)
 
 _CODECS = {
@@ -70,26 +71,36 @@ def decode_page(raw: bytes) -> str:
     return raw.decode(declared_codec(raw) or "utf-8", errors="replace")
 
 
+def declares_utf8(raw: bytes) -> bool:
+    """Whether a page says it is UTF-8, through a byte order mark or a <meta> tag."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return True
+    match = META_CHARSET.search(raw[:PRESCAN_BYTES])
+    return match is not None and match.group(1).lower() in (b"utf-8", b"utf8")
+
+
 def utf8_by_header(raw: bytes, content_type):
     """The body as UTF-8 when only the Content-Type header says how to read it, else None.
 
     None leaves the saved bytes as the server sent them: a body that is valid
-    UTF-8, one that declares its own charset (decode_page reads that from the
-    file), a header with no charset or one outside the labels above, and a
-    body the header's codec cannot decode.
+    UTF-8, one that declares its own charset, UTF-8 included (decode_page reads
+    it from the file, and a stray byte costs one replacement character), a type
+    that is not text a posting comes in, and a header with no charset or one
+    outside the labels above. A byte the header's codec rejects becomes a
+    replacement character, as in decode_page.
     """
     try:
         raw.decode("utf-8")
         return None
     except UnicodeDecodeError:
         pass
-    if declared_codec(raw) is not None:
+    if declared_codec(raw) is not None or declares_utf8(raw):
         return None
-    match = HEADER_CHARSET.search(content_type or "")
+    content_type = content_type or ""
+    if content_type.partition(";")[0].strip().lower() not in TEXT_TYPES:
+        return None
+    match = HEADER_CHARSET.search(content_type)
     codec = LABEL_TO_CODEC.get(match.group(1).lower()) if match else None
     if codec is None:
         return None
-    try:
-        return raw.decode(codec).encode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    return raw.decode(codec, errors="replace").encode("utf-8")
