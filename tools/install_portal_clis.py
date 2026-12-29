@@ -39,7 +39,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from security_guards import FORBIDDEN_SCRIPTS, INSTALL_CONFIG_FILES  # noqa: E402
+from security_guards import (  # noqa: E402
+    FORBIDDEN_SCRIPTS,
+    INSTALL_CONFIG_FILES,
+    _reject_duplicate_keys,
+)
 
 
 def discover(root: Path = ROOT) -> list[Path]:
@@ -50,8 +54,11 @@ def discover(root: Path = ROOT) -> list[Path]:
 def unsafe_reason(cli_dir: Path) -> str | None:
     """Why this manifest must not be installed unattended, or None when it is safe."""
     try:
-        data = json.loads((cli_dir / "package.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = json.loads(
+            (cli_dir / "package.json").read_text(encoding="utf-8"),
+            object_pairs_hook=_reject_duplicate_keys,
+        )
+    except (OSError, ValueError) as exc:
         return f"unreadable package.json ({exc})"
     if not isinstance(data, dict):
         return "package.json is not a JSON object"

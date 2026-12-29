@@ -40,11 +40,13 @@ Checks:
    trustedDependencies, no workspaces (nor in a root package.json), and no
    bunfig.toml or .npmrc anywhere in the repo outside node_modules. Catches
    code execution smuggled into `bun install`, a registry swap, and a root
-   bunfig.toml whose `preload` would run before every portal CLI. Every
+   bunfig.toml whose `preload` would run before every portal CLI. A manifest
+   may not repeat a key, and no .env file but a template may be tracked. Every
    package in a bun.lock under .agents must be a plain npm registry version,
    and no other lockfile, pnpm-workspace.yaml or symlink may sit there.
    Catches a lockfile that swaps a package for a URL, a git repo or another
-   package.
+   package. No tracked path may sit in node_modules, in any letter case, and
+   nothing under .agents or .claude may be a submodule.
 4. Skill and command frontmatter — every `allowed-tools` entry in
    .claude/skills/*/SKILL.md, .agents/skills/*/SKILL.md and
    .claude/commands/**/*.md must be in ALLOWED_SKILL_TOOLS (a portal skill may
@@ -312,6 +314,12 @@ FORBIDDEN_SCRIPTS = {
 # anywhere in the repo (check_install_config_files).
 FORBIDDEN_MANIFEST_KEYS = {"trustedDependencies", "workspaces"}
 INSTALL_CONFIG_FILES = ("bunfig.toml", ".npmrc")
+# Bun loads .env, .env.local, .env.production and more by itself, and a
+# BUN_CONFIG_REGISTRY or NPM_CONFIG_REGISTRY there moves every download (Bun
+# 1.3.10, 1.4.4). Every tracked .env.* is refused, not only the names Bun loads
+# today, except templates, which it does not load. An untracked one passes: a
+# user's own ignored .env is where a portal's API token lives.
+ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
 OTHER_LOCKFILES = {
     "bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml"
 }
@@ -1047,8 +1055,10 @@ def check_package_manifests() -> None:
     for manifest in _agents_files({"package.json"}):
         relpath = manifest.relative_to(ROOT)
         try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            data = json.loads(
+                manifest.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_keys
+            )
+        except (OSError, ValueError) as exc:
             errors.append(f"{relpath}: unreadable or invalid JSON: {exc}")
             continue
         if not isinstance(data, dict):
@@ -1079,7 +1089,9 @@ def check_package_manifests() -> None:
 def _reject_duplicate_keys(pairs):
     data = dict(pairs)
     if len(data) != len(pairs):
-        raise ValueError("duplicate keys; bun and this guard disagree on which wins")
+        keys = [key for key, _ in pairs]
+        repeated = sorted({key for key in keys if keys.count(key) > 1})
+        raise ValueError(f"repeated key(s) {repeated}; bun and this guard disagree on which wins")
     return data
 
 
@@ -1212,6 +1224,7 @@ def _claude_alias(rel: str) -> bool:
 
 def check_tracked_paths() -> None:
     """Fail on any tracked path with a ``node_modules`` component, a tracked
+    ``.env`` file, a submodule under ``.agents`` or ``.claude``, a tracked
     ``.claude/settings.local.json`` (machine-local, read on top of settings.json),
     or a tracked ``.claude`` that is not a directory (symlink, file or submodule).
 
@@ -1225,14 +1238,16 @@ def check_tracked_paths() -> None:
     """
     try:
         proc = subprocess.run(
-            ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=False
+            ["git", "ls-files", "-s", "-z"], cwd=ROOT, capture_output=True, check=False
         )
     except OSError:
         return
     if proc.returncode != 0:
         return
-    for rel in proc.stdout.decode("utf-8", errors="replace").split("\x00"):
+    for entry in proc.stdout.decode("utf-8", errors="replace").split("\x00"):
+        info, _, rel = entry.partition("\t")
         folded = _win_spelling(rel).casefold()
+        parts = folded.split("/")
         if _claude_alias(rel):
             errors.append(
                 f"tracked {rel!a}: its letter case (extension included), a trailing dot or "
@@ -1255,7 +1270,20 @@ def check_tracked_paths() -> None:
                 "settings.json without passing this guard's allowlists. Run `git rm --cached` "
                 "on it and move any shared setting into .claude/settings.json."
             )
-        if rel and "node_modules" in rel.split("/"):
+        if info.startswith("160000 ") and parts[0] in (".agents", ".claude"):
+            errors.append(
+                f"tracked {rel!a}: a submodule is forbidden here - a plain clone, which is what "
+                "CI checks, leaves it empty, so its manifests, skills and agents go unread. "
+                "Commit the files themselves."
+            )
+        if (f"{parts[-1]}.").startswith(".env.") and not parts[-1].endswith(ENV_TEMPLATE_SUFFIXES):
+            errors.append(
+                f"tracked {rel!a}: a .env file must not be committed. Bun loads several of these "
+                "names by itself, and one line there can point `bun install` at another registry "
+                "for every fork user. It is also where API tokens go. Run `git rm --cached` on it; "
+                "a name ending in .example, .sample or .template is allowed."
+            )
+        if "node_modules" in parts:
             errors.append(
                 f"tracked path inside node_modules: {rel!a}. Installed dependencies "
                 "(or a symlink standing in for them) must never be committed: run "
@@ -1335,7 +1363,8 @@ def main() -> int:
     print(
         "security_guards: OK (permissions allowlist, hooks allowlist, gitignore rules, "
         "no symlinked .gitignore, package manifests, lockfiles, "
-        "no symlinks under .agents, no bunfig.toml/.npmrc, no tracked node_modules, "
+        "no symlinks under .agents, no bunfig.toml/.npmrc, no tracked node_modules or .env, "
+        "no submodules under .agents or .claude, "
         "settings.local.json, non-directory or aliased .claude, skill/command allowed-tools, "
         "load-time commands, agent tools and modes)"
     )
