@@ -488,16 +488,9 @@ class Sweep(RankStateCase):
                 "bad": entry(status="ranked", deadline="ASAP", portal="jobindex-search"),
             }
         )
-        proc = subprocess.run(
-            [sys.executable, str(TOOL), "sweep", "--state", str(self.state), "--today", TODAY],
-            capture_output=True, text=True, encoding="utf-8",
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        keys = list(json.loads(proc.stdout).keys())
+        keys = list(self.run_tool("sweep"))
         self.assertLess(keys.index("closing_soon"), keys.index("newly_expired"))
         self.assertLess(keys.index("unparseable_deadlines"), keys.index("newly_expired"))
-        self.assertLess(proc.stdout.index('"closing_soon"'), proc.stdout.index('"newly_expired"'))
-        self.assertLess(proc.stdout.index('"unparseable_deadlines"'), proc.stdout.index('"newly_expired"'))
 
     def test_excluded_keys_tolerate_spaces_after_commas(self):
         self.write_state(
