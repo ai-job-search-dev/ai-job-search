@@ -112,6 +112,9 @@ ALLOWED_PERMISSIONS = {
     # the script refuses any --out that does not end in .html.
     "Bash(python tools/html_report.py:*)",
     "Bash(python3 tools/html_report.py:*)",
+    # /story. Prints one JSON object of totals; reads, never writes.
+    "Bash(python tools/story_stats.py:*)",
+    "Bash(python3 tools/story_stats.py:*)",
 }
 
 # Rules that must stay in .claude/settings.json permissions.ask. An ask rule

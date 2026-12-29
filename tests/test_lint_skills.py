@@ -27,8 +27,8 @@ class LinterRepoFixture(unittest.TestCase):
         tools = self.root / "tools"
         tools.mkdir()
         shutil.copy(LINTER_SCRIPT, tools / "lint_skills.py")
-        # The Python-test CI job does not install PyYAML; the separate lint job
-        # does. These settings-focused tests only need a valid frontmatter map.
+        # These settings-focused tests only need a valid frontmatter map, so
+        # they run without PyYAML.
         # The stub parses simple "key: value" lines, enough for the flat
         # frontmatter these fixtures write, so the checks under test see the
         # actual file content instead of a canned mapping.

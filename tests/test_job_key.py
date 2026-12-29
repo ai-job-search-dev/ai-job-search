@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from job_key import _LATIN_FOLD, is_canonical, is_legacy_shape, make_key, slugify  # noqa: E402
+from tests._state_repo import make_state_repo  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 TOOL = REPO / "tools" / "job_key.py"
@@ -335,14 +336,16 @@ class MigrateCLI(unittest.TestCase):
 
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.path = Path(self._tmp.name) / "seen_jobs.json"
+        repo = make_state_repo(Path(self._tmp.name) / "repo")
+        self.tool = repo / "tools" / "job_key.py"
+        self.path = repo / "job_scraper" / "seen_jobs.json"
 
     def write(self, seen):
         self.path.write_text(json.dumps({"seen": seen}, ensure_ascii=False), encoding="utf-8")
 
     def migrate(self):
         proc = subprocess.run(
-            [sys.executable, str(TOOL), "--audit", str(self.path), "--migrate"],
+            [sys.executable, str(self.tool), "--audit", str(self.path), "--migrate"],
             capture_output=True, text=True, encoding="utf-8",
         )
         return json.loads(proc.stdout), proc

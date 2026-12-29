@@ -6,15 +6,16 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-TOOL = Path(__file__).resolve().parent.parent / "tools/rank_state.py"
+from tests._state_repo import make_state_repo
+
 DIMENSIONS = ("technical", "experience", "behavioral", "career")
 
 
 class ExactRankRoundingCLI(unittest.TestCase):
     def apply(self, cases):
         with TemporaryDirectory() as directory:
-            root = Path(directory)
-            state, results = root / "seen_jobs.json", root / "scores.json"
+            root = make_state_repo(Path(directory) / "repo")
+            state, results = root / "job_scraper" / "seen_jobs.json", root / "scores.json"
             state.write_text(json.dumps({"seen": {key: {
                 "title": "SOC Analyst", "company": "Acme", "status": "new",
                 "url": f"https://example.com/jobs/{key}", "deadline": None,
@@ -24,7 +25,7 @@ class ExactRankRoundingCLI(unittest.TestCase):
                 "location_verdict": "PASS", "language_gate": "PASS", "deadline": None,
             } for key, values in cases.items()]), encoding="utf-8")
             result = subprocess.run([
-                sys.executable, str(TOOL), "apply", "--state", str(state),
+                sys.executable, str(root / "tools" / "rank_state.py"), "apply", "--state", str(state),
                 "--results", str(results), "--today", "2026-10-16",
             ], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stderr)

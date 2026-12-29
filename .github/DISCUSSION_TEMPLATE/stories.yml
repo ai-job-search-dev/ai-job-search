@@ -1,0 +1,60 @@
+title: "My story: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Nothing helps a job-seeker more than proof that the finish line exists. If this framework played a part in your search, tell it here. About five minutes, and everything except the story itself and the quote permission is optional.
+
+        **House rules**
+        - Leaving out names is completely fine. No company names, dates or personal details are needed.
+        - Please don't paste CVs, cover letters, or anything with personal data (yours or an employer's).
+        - Near-wins count too: a first interview in months, a final round, an offer you declined.
+
+        **Where it shows up:** your post appears under your GitHub account. "Anonymously" below only means we won't name you when we quote it elsewhere. Rather not link it to your account? Email it to Mads at madslorentzen17@gmail.com instead. We use it only the way you allow and delete it if you ask.
+
+        **Tip:** run `/story` in your fork and it drafts this post with you, with optional totals from your own search data. No rush: share it whenever suits you.
+  - type: input
+    id: role
+    attributes:
+      label: Role and field
+      description: As specific or vague as you like.
+      placeholder: backend dev at a fintech
+  - type: input
+    id: market
+    attributes:
+      label: Country or market, and the portals you searched
+      description: Stock portals, ones you built with `/add-portal`, or community-portals.
+      placeholder: Germany - StepStone, LinkedIn, Arbeitsagentur
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Numbers
+      description: Rough is fine. Skip any line you don't know.
+      value: |
+        Postings scanned:
+        Applications sent:
+        Interviews:
+        Offers:
+  - type: input
+    id: time
+    attributes:
+      label: Time from your first `/scrape` to a signed contract
+      placeholder: about 3 months
+  - type: textarea
+    id: story
+    attributes:
+      label: Your story
+      description: What helped most, and what was missing or got in your way? Anything you changed or added that others should steal?
+    validations:
+      required: true
+  - type: dropdown
+    id: quote
+    attributes:
+      label: May we quote this story?
+      description: For example in the README or in a post about the project.
+      options:
+        - Yes, with my GitHub name
+        - Yes, anonymously
+        - No, please don't quote it
+    validations:
+      required: true

@@ -2,7 +2,7 @@
 # with GitHub-generated notes (one line per merged PR title), replacing the
 # hand-edited CHANGELOG.md, which is frozen at 1.7.4.
 #
-# commitizen (`cz bump --get-next`, configured in .cz.toml) picks the SemVer
+# commitizen (`cz bump --get-next`, configured in pyproject.toml) picks the SemVer
 # version from the merged commit types; a manual run can override it.
 #
 # It skips a week with nothing to bump and refuses to release a master commit
@@ -32,6 +32,7 @@ jobs:
     name: Tag and publish the weekly release
     if: github.repository == 'ai-job-search-dev/ai-job-search'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       actions: read
@@ -43,6 +44,9 @@ jobs:
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: false
 
       - name: Release
         env:
@@ -61,7 +65,7 @@ jobs:
             next="v$VERSION"
           else
             rc=0
-            next=$(uvx --from commitizen==4.19.3 cz bump --get-next) || rc=$?
+            next=$(uv run --locked --only-group release cz bump --get-next) || rc=$?
             case $rc in
               0) next="v$next" ;;
               21) echo "No feat, fix, refactor, perf or breaking commits since $last, nothing to release"; exit 0 ;;

@@ -19,6 +19,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from tests._state_repo import make_state_repo
+
 try:
     import openpyxl
 except ImportError:
@@ -62,8 +64,8 @@ class ToolsWriteUtf8(unittest.TestCase):
             self.assertIn(needle, text)
         return text
 
-    def write_state(self, seen):
-        state = self.tmp / "seen_jobs.json"
+    def write_state(self, seen, folder=None):
+        state = (folder or self.tmp) / "seen_jobs.json"
         state.write_text(json.dumps({"version": 1, "seen": seen}, ensure_ascii=False), encoding="utf-8")
         return state
 
@@ -89,14 +91,15 @@ class ToolsWriteUtf8(unittest.TestCase):
         self.assertEqual(out["eligible"], 2)
 
     def test_rank_apply_prints_the_ranking_for_non_latin_postings(self):
-        state = self.write_state({"a": self.entry(CJK, "工程师")})
+        repo = make_state_repo(self.tmp / "repo")
+        state = self.write_state({"a": self.entry(CJK, "工程师")}, repo / "job_scraper")
         results = self.tmp / "results.json"
         results.write_text(json.dumps([{
             "key": "a", "status": "scored",
             "scores": {"technical": 80, "experience": 80, "behavioral": 80, "career": 80},
         }]), encoding="utf-8")
         proc = run_legacy_stdout([
-            TOOLS / "rank_state.py", "apply", "--results", results, "--state", state, "--today", "2026-09-21",
+            repo / "tools" / "rank_state.py", "apply", "--results", results, "--state", state, "--today", "2026-09-21",
         ])
         out = json.loads(self.assert_clean_utf8(proc, 0, CJK))
         self.assertEqual([row["key"] for row in out["ranked"]], ["a"])
