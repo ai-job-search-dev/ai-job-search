@@ -308,6 +308,8 @@ def migrate(path: Path, doc, seen: dict) -> dict:
 
     backup = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
     try:
+        if backup.is_symlink():  # on Windows the exclusive create follows a link to a missing file
+            raise FileExistsError
         open(backup, "x").close()  # exclusive: copy2 would follow a link or replace a file already there
     except FileExistsError:
         sys.exit(f"{backup} already exists - nothing was changed, run it again")
