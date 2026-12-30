@@ -236,6 +236,19 @@ class StoryStatsTests(unittest.TestCase):
             "postings_scanned", "postings_scored", "portals_used", "applications", "interviews",
             "offers", "hired", "days_to_hire", "days_basis", "notes"})
 
+    def test_cli_uses_hire_date_after_archive_naming_rule_changes(self):
+        hired = datetime.date.today() - datetime.timedelta(days=10)
+        applied = hired - datetime.timedelta(days=40)
+        make_fork(self.tmp, tracker_rows=[("Acme Inc.", "Dev", "hired", applied.isoformat())], outcomes={
+            "acme_inc._dev": "**Status:** in_progress\n",
+            "acme_inc_dev": f"**Status:** hired\n**Date resolved:** {hired.isoformat()}\n",
+        })
+        result = subprocess.run([sys.executable, REPO_ROOT / "tools" / "story_stats.py"],
+                                cwd=self.tmp, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stats = json.loads(result.stdout)
+        self.assertEqual((stats["days_basis"], stats["days_to_hire"]), ("hire", 40))
+
 
 if __name__ == "__main__":
     unittest.main()
