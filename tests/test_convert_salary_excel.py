@@ -30,7 +30,7 @@ class FakeWorksheet:
     def __init__(self, rows):
         self.rows = rows
 
-    def iter_rows(self, min_row=1, max_row=None, values_only=False):
+    def iter_rows(self, min_row=1, max_row=None, max_col=None, values_only=False):
         rows = self.rows[min_row - 1:max_row]
         for row in rows:
             if values_only:

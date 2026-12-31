@@ -20,7 +20,7 @@ SHEET = "xl/worksheets/sheet1.xml"
 
 @unittest.skipUnless(openpyxl, "requires optional openpyxl (installed in CI)")
 class DimensionCLI(unittest.TestCase):
-    def convert(self, dimension):
+    def convert(self, dimension, reverse_cells=False):
         """Convert a three-company table whose sheet XML carries `dimension` as its used range."""
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -45,17 +45,24 @@ class DimensionCLI(unittest.TestCase):
                     if name == SHEET:
                         data, replaced = re.subn(rb"<dimension [^>]*/>", dimension, data)
                         self.assertEqual(replaced, 1)
+                        if reverse_cells:
+                            data = re.sub(rb"(<row [^>]*>)(.*?)(</row>)", self.reverse_row, data)
                     target.writestr(name, data)
 
             result = subprocess.run(
                 [sys.executable, str(TOOL), str(workbook), "--output", str(output)],
-                cwd=root, capture_output=True, text=True,
+                cwd=root, capture_output=True, text=True, encoding="utf-8",
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return json.loads(output.read_text(encoding="utf-8"))["companies"]
 
-    def assert_whole_table(self, dimension):
-        self.assertEqual(self.convert(dimension), [
+    @staticmethod
+    def reverse_row(match):
+        cells = re.findall(rb"<c [^>]*/>|<c .*?</c>", match[2])
+        return match[1] + b"".join(reversed(cells)) + match[3]
+
+    def assert_whole_table(self, dimension, reverse_cells=False):
+        self.assertEqual(self.convert(dimension, reverse_cells), [
             {"company": "Acme Corp", "city": "Aarhus", "categories": {
                 "all_employees": {"count": 12, "index": 105.0}}},
             {"company": "Other Corp", "city": "", "categories": {
@@ -78,6 +85,9 @@ class DimensionCLI(unittest.TestCase):
 
     def test_no_used_range(self):
         self.assert_whole_table(b"")
+
+    def test_cells_out_of_column_order(self):
+        self.assert_whole_table(b'<dimension ref="A1:D6"/>', reverse_cells=True)
 
     def test_correct_used_range(self):
         self.assert_whole_table(b'<dimension ref="A1:D6"/>')

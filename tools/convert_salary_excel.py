@@ -164,7 +164,7 @@ def detect_column_type(header):
     return None
 
 
-def parse_sheet(ws, sheet_label=None):
+def parse_sheet(ws, sheet_label=None, max_col=None):
     """Parse a single worksheet into a list of company entries and detected categories."""
     # Find header row. Two passes:
     #
@@ -182,7 +182,7 @@ def parse_sheet(ws, sheet_label=None):
     # untyped/standalone categories). Nothing can corroborate a company match
     # there, so if the strict pass finds no row in the first 10, fall back to
     # the original any-cell-mentions-company rule.
-    rows = list(ws.iter_rows(min_row=1, max_row=10, values_only=False))
+    rows = list(ws.iter_rows(min_row=1, max_row=10, max_col=max_col, values_only=False))
 
     def _cell_texts(row):
         return [str(cell.value).strip() for cell in row if cell.value]
@@ -218,7 +218,7 @@ def parse_sheet(ws, sheet_label=None):
     # which would survive into the category name and keep the column from
     # pairing with its count, so collapse every whitespace run to one space.
     headers = []
-    for cell in ws[header_row]:
+    for cell in rows[header_row - 1]:
         headers.append(" ".join(str(cell.value).split()) if cell.value else "")
 
     # Find company and city columns. Three tiers, each taking the FIRST match:
@@ -346,7 +346,7 @@ def parse_sheet(ws, sheet_label=None):
 
     # Parse data rows
     companies = []
-    for row in ws.iter_rows(min_row=header_row + 1, values_only=True):
+    for row in ws.iter_rows(min_row=header_row + 1, max_col=max_col, values_only=True):
         if company_col >= len(row) or not row[company_col]:
             continue
 
@@ -462,8 +462,12 @@ def main():
         print(f"  Parsing sheet: {ws.title}")
         # Read-only mode trusts the sheet's stored used range. Some exporters
         # always store "A1", which cuts the table down to its first cell.
+        # Without it a row ends at the last cell written in it, which is not the
+        # rightmost one if the cells are out of order, so set one width for all.
+        stored_width = ws.max_column or 0
         ws.reset_dimensions()
-        companies = parse_sheet(ws, sheet_label=ws.title)
+        width = max([stored_width, *(len(row) for row in ws.iter_rows(values_only=True))])
+        companies = parse_sheet(ws, sheet_label=ws.title, max_col=width or None)
         all_companies.extend(companies)
 
     wb.close()
