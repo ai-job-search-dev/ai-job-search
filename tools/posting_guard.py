@@ -83,7 +83,6 @@ import os
 import re
 import sys
 import tempfile
-from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -153,6 +152,7 @@ FORMAT = "­  "  # soft hyphen, line/paragraph separators
 # backspace, C1 CSI). The ones that end a line, tab and form feed are not here.
 CONTROL = "".join(map(chr, (*range(0x00, 0x09), *range(0x0E, 0x1C), 0x1F, 0x7F, *range(0x80, 0x85), *range(0x86, 0xA0))))
 FORMAT += CONTROL
+CONTROL_AS_SPACE = dict.fromkeys(map(ord, CONTROL), " ")
 BOM = "﻿"
 # U+E0000-U+E007F: the Unicode "tags" block, one invisible code point per ASCII
 # character. A payload written in it survives copy-paste, never renders, and
@@ -203,10 +203,36 @@ HIDDEN_STYLE = re.compile(
     r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
     re.I,
 )
-PRESTRIP = re.compile(r"<!DOCTYPE[^>]*>|<\?[^>]*\?>", re.I)
-COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-DROP_BLOCKS = re.compile(r"<(script|style|noscript|svg|template)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
-TAG = re.compile(r"<(/?)([a-zA-Z][\w:-]*)((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", re.S)
+# What `<` starts when it starts no tag: a comment, a doctype or XML prolog, or
+# markup a browser also reads as a comment (`<!x>`, `<?x>`, `</ x>`). Each runs
+# to the end of the page when never closed. `--!>` also ends a comment, and
+# `<!-->` and `<!--->` are whole ones.
+NOT_A_TAG = re.compile(
+    r"<!--(?:-?>|(.*?)(?:--!?>|\Z))|<((?:!DOCTYPE|\?xml)[^>]*)(?:>|\Z)|<(?:[!?]|/(?![a-zA-Z]|\Z))([^>]*)(?:>|\Z)",
+    re.I | re.S,
+)
+LOWER_A_TO_Z = {c: c + 32 for c in range(65, 91)}  # str.lower() also turns the Kelvin sign into a `k`
+TAG_START = re.compile(r"<(/?)([a-zA-Z][^\t\n\f\r />]*)")
+# One attribute with the space before it. A quote opens a quoted value only
+# right after `=`; anywhere else it is an ordinary character. It always matches,
+# and a value whose quote never closes runs to the end of the page.
+ATTR_SPAN = re.compile(
+    r"[\t\n\f\r /]*(?:([^\t\n\f\r />][^\t\n\f\r />=]*)"
+    r"(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:\"([^\"]*)(?:\"|\Z)|'([^']*)(?:'|\Z)|([^\t\n\f\r >]*)))?)?"
+)
+DROPPED = {"script", "style", "noscript", "svg", "template"}  # their content is never page text
+# Elements a browser reads no tags in, so a broken tag in one ends with it. In an
+# svg or math it does read tags and comments in most of them; a select is
+# treated the same way. In a script `--!>` does not end a comment.
+RAW = {
+    name: re.compile(rf"</{name}(?=[\t\n\f\r />])", re.I | re.A)
+    for name in ("title", "textarea", "xmp", "iframe", "noembed", "noframes")
+}
+CLOSER_OR_COMMENT = {
+    name: re.compile(
+        rf"</{name}(?=[\t\n\f\r />])|<!--(?:-?>|.*?(?:--{'' if name == 'script' else '!?'}>|\Z))", re.I | re.A | re.S)
+    for name in (*RAW, "script", "style", "noscript")
+}
 VOID = {"br", "img", "input", "meta", "link", "hr", "wbr", "source", "area", "base", "col", "embed", "param", "track"}
 BLOCK = {"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "br", "section", "article",
          "header", "footer", "table", "thead", "tbody", "blockquote", "pre", "dd", "dt", "dl", "nav", "main",
@@ -460,8 +486,10 @@ def clean_text(text: str):
     return _fold(text), {"invisible_chars": counts, "invisible_flagged": flagged, "invisible_text": invisible_text}
 
 
-# ASCII whitespace in HTML5 tag tokenization (NBSP and VT are not separators).
-_HTML_WS = " \t\n\f\r"
+def _unescape(text: str) -> str:
+    """html.unescape, which raises on a number of thousands of digits; no character has more than seven."""
+    text = re.sub(r"&#0+(?=[0-9])", "&#", text)
+    return html.unescape(re.sub(r"&#[0-9]{8,};?", "\ufffd", text))
 
 
 def _attrs(raw: str) -> dict:
@@ -478,48 +506,9 @@ def _attrs(raw: str) -> dict:
       * duplicate attribute names keep the first value, not the last.
     """
     out: dict = {}
-    i, n = 0, len(raw)
-    # TAG stops the tag name at [\w:-], whereas HTML5 stops at whitespace, '/' or '>'.
-    while i < n and raw[i] not in _HTML_WS and raw[i] not in "/>":
-        i += 1
-    while i < n:
-        while i < n and (raw[i] in _HTML_WS or raw[i] == "/"):
-            i += 1
-        if i >= n or raw[i] == ">":
-            break
-        start = i
-        i += 1  # first char belongs to the name even when it is '='
-        while i < n and raw[i] not in _HTML_WS and raw[i] not in "/=>":
-            i += 1
-        name = raw[start:i].lower()
-        while i < n and raw[i] in _HTML_WS:
-            i += 1
-        if i >= n or raw[i] != "=":
-            out.setdefault(name, "")
-            continue
-        i += 1
-        while i < n and raw[i] in _HTML_WS:
-            i += 1
-        if i >= n or raw[i] == ">":
-            out.setdefault(name, "")
-            break
-        quote = raw[i]
-        if quote in ('"', "'"):
-            i += 1
-            start = i
-            end = raw.find(quote, i)
-            if end == -1:
-                value = raw[start:]
-                i = n
-            else:
-                value = raw[start:end]
-                i = end + 1
-        else:
-            start = i
-            while i < n and raw[i] not in _HTML_WS and raw[i] != ">":
-                i += 1
-            value = raw[start:i]
-        out.setdefault(name, value)
+    for name, *values in ATTR_SPAN.findall(raw):
+        if name:
+            out.setdefault(name.lower(), "".join(values))
     return out
 
 
@@ -556,7 +545,7 @@ def _style(attrs: dict) -> str:
     neither. Normalise before matching. No comment closes after the last `*/`,
     so the rest is left alone: searching it for each unclosed `/*` is slow.
     """
-    style = html.unescape(attrs.get("style", ""))
+    style = _unescape(attrs.get("style", ""))
     end = style.rfind("*/") + 2 if "*/" in style else 0
     return CSS_COMMENT.sub("", style[:end]) + style[end:]
 
@@ -572,7 +561,7 @@ def _is_hidden(raw_attrs: str, name: str = "") -> bool:
     attrs = _attrs(raw_attrs)
     if name in CLOSED_UNLESS_OPEN and "open" not in attrs:
         return True
-    if "hidden" in attrs or html.unescape(attrs.get("aria-hidden", "")).strip().lower() == "true":
+    if "hidden" in attrs or _unescape(attrs.get("aria-hidden", "")).strip().lower() == "true":
         return True
     style = _style(attrs)
     if HIDDEN_STYLE.search(style):
@@ -687,14 +676,135 @@ def _contrast(a, b) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def _escape_unclosed(markup: str) -> str:
-    """Write each `<` after the last `>` as `&lt;`, except one that opens a comment.
+def _tag_name(match) -> str:
+    return match.group(2).translate(LOWER_A_TO_Z)
 
-    No tag closes there, so the text is the same once entities are decoded, but
-    the tag patterns no longer search to the end of the page for each `<`.
+
+def _tag_end(markup: str, pos: int, stop: int):
+    """Where the `>` that ends a tag is, reading its attributes from `pos`; None if there is none before `stop`."""
+    while pos < stop:
+        if markup[pos] == ">":
+            return pos
+        pos = ATTR_SPAN.match(markup, pos, stop).end()
+    return None
+
+
+def _closer(markup: str, name: str, pos: int, stop: int):
+    """The match of the first closer of `name` that is not in a comment, or None."""
+    matches = CLOSER_OR_COMMENT[name].finditer(markup, pos, stop)
+    return next((m for m in matches if m.group(0).startswith("</")), None)
+
+
+def _block_end(markup: str, name: str, pos: int, stop: int):
+    """Where the element whose content starts at `pos` ends, its closer included.
+
+    None if it has no closer before `stop`.
     """
-    end = markup.rfind(">") + 1
-    return markup[:end] + re.sub(r"<(?!!--)", "&lt;", markup[end:])
+    if name in CLOSER_OR_COMMENT:
+        closer = _closer(markup, name, pos, stop)
+        end = _tag_end(markup, closer.end(), stop) if closer else None
+        return None if end is None else end + 1
+    depth = 1  # of open templates; an svg ends at its first closer
+    drawing = None  # the svg or math open in a template, where `<title/>` is a whole element
+    while (start := markup.find("<", pos, stop)) >= 0:
+        if "svg" in (name, drawing) and markup.startswith("<![CDATA[", start):
+            end = markup.find("]]>", start, stop)
+            pos = stop if end < 0 else end + 3
+            continue
+        if m := NOT_A_TAG.match(markup, start, stop):
+            pos = m.end()
+            continue
+        m = TAG_START.match(markup, start, stop)
+        if not m:
+            pos = start + 1
+            continue
+        end = _tag_end(markup, m.end(), stop)
+        if end is None:
+            return None
+        pos = end + 1
+        closing, inner = m.group(1), _tag_name(m)
+        if closing and inner == name:
+            depth -= 1
+            drawing = None
+            if not depth:
+                return pos
+        elif closing and inner == drawing:
+            drawing = None
+        elif name == "template" and not closing and not drawing:
+            if inner in CLOSER_OR_COMMENT:
+                pos = _block_end(markup, inner, pos, stop) or stop
+            elif inner in ("svg", "math"):
+                drawing = inner
+            elif inner == name:
+                depth += 1
+    return None
+
+
+def _read_tags(markup: str, drop):
+    """Yield (text before the tag, closing, name, attributes) for each tag, in page order.
+
+    One pass from left to right, as a browser reads the page, so markup inside
+    a quoted value or a script starts nothing. Comments and DROPPED elements
+    become a space in the text and go to `drop`. The last item has no name; its
+    attributes hold what is left of the page from a tag, svg or template that
+    never ends, if any.
+    """
+    text = []
+    pos = 0
+    size = stop = len(markup)  # inside a RAW element, `stop` is where its closer starts
+    unclosed = set()  # RAW names with no closer in the rest of the page
+    raw = True  # False after an svg, math or select: then a comment in a RAW element may hide its closer
+    while (start := markup.find("<", pos)) >= 0:
+        if start >= stop:
+            stop = size
+        text.append(markup[pos:start])
+        if m := NOT_A_TAG.match(markup, start, stop):
+            # A doctype names its own address, which is no link in the posting.
+            drop(m.group(1) or URL.sub(" ", m.group(2) or "") or m.group(3) or "")
+            text.append(" ")
+            pos = m.end()
+            continue
+        m = TAG_START.match(markup, start, stop)
+        if not m:
+            text.append("<")
+            pos = start + 1
+            continue
+        end = _tag_end(markup, m.end(), stop)
+        if end is None and stop < size:
+            text.append(markup[start:stop])
+            pos = stop
+            continue
+        if end is None:
+            yield "".join(text), False, None, markup[start:]
+            return
+        closing, name = bool(m.group(1)), _tag_name(m)
+        pos = end + 1
+        if name in DROPPED and not closing:
+            closed = _block_end(markup, name, pos, stop)
+            if closed is None and stop == size and name in ("svg", "template"):
+                yield "".join(text), False, None, markup[start:]
+                return
+            pos = closed or stop
+            raw = raw and name != "svg"
+            drop(markup[start:pos])
+            text.append(" ")
+            continue
+        if name in ("math", "select") and stop == size:
+            raw = False
+        elif name in RAW and not closing and stop == size and name not in unclosed:
+            closer = RAW[name].search(markup, pos) if raw else _closer(markup, name, pos, size)
+            if closer:
+                stop = closer.start()
+            else:
+                unclosed.add(name)
+        yield "".join(text), closing, name, markup[m.end():end]
+        text = []
+    yield "".join(text) + markup[pos:], False, None, ""
+
+
+def _strip_tags(text: str) -> str:
+    end = text.rfind(">") + 1  # no tag ends after it, and trying each `<` there is slow
+    return re.sub(r"<[^>]+>", " ", text[:end]) + text[end:]
 
 
 def clean_html(markup: str):
@@ -707,33 +817,24 @@ def clean_html(markup: str):
     The walker keeps a name stack with HTML5 implied end tags, so
     a stray closer cannot end a hidden element early and an unclosed <li> or
     <p> inside one cannot swallow the rest of the page; a `/>` on a non-void
-    tag is ignored, as browsers do; unterminated comments and script/style
-    blocks hide to the end of input, as browsers do.
+    tag is ignored, as browsers do; unterminated comments, script/style
+    blocks and tags hide to the end of input, as browsers do.
     """
     hidden_parts = []
     hidden_blocks = []
 
-    def collect(match):
-        inner = re.sub(r"<!--|-->", " ", match.group(0))
-        inner = re.sub(r"<[^>]+>", " ", inner)
-        hidden_parts.append(html.unescape(inner))
-        return " "
-
-    markup = PRESTRIP.sub(" ", _escape_unclosed(markup))
-    markup = COMMENT.sub(collect, markup)
-    markup = DROP_BLOCKS.sub(collect, _escape_unclosed(markup))
-    markup = _escape_unclosed(markup)
+    def collect(inner):
+        hidden_parts.append(_unescape(_strip_tags(re.sub(r"<!--|--!?>", " ", inner))))
 
     visible = []
     page = []  # visible and faint text in page order
     hidden_buf = []
     stack = []  # open element names, innermost last
     p_at = []  # parallel to stack: index of open <p> in current button scope, or None
-    open_names = Counter()  # how often each name is in the stack
     paint = []  # (text colour, background, faint, what draws the letters) in effect at each stack index
-    nav_at = set()  # stack indices of open navigation elements
+    open_at = {}  # element name -> its stack indices, innermost last
+    nav_from = None  # stack index of the outermost open navigation element
     hidden_at = None  # stack index of the element that started the hidden run
-    pos = 0
 
     def emit(text):
         if hidden_at is None:
@@ -746,13 +847,13 @@ def clean_html(markup: str):
                     hidden_buf.append(text)  # a space between faint runs keeps their words apart
             visible.append(text)
         else:
-            if hidden_at is None and not html.unescape(text).strip():
+            if hidden_at is None and not _unescape(text).strip():
                 visible.append(text)  # the gap between readable children of a faint box
             hidden_buf.append(text)
 
     def flush_hidden():
         nonlocal hidden_at
-        block = _fold(html.unescape("".join(hidden_buf)))
+        block = _fold(_unescape("".join(hidden_buf)))
         hidden_buf.clear()
         hidden_at = None
         if block:
@@ -764,32 +865,34 @@ def clean_html(markup: str):
             hidden_parts.append(block)
 
     def pop_to(index):
-        nav_at.difference_update(range(index, len(stack)))
-        open_names.subtract(stack[index:])
-        del stack[index:]
+        nonlocal nav_from
+        while len(stack) > index:
+            open_at[stack.pop()].pop()
         del p_at[index:]
         del paint[index:]
+        if nav_from is not None and nav_from >= index:
+            nav_from = None
         if hidden_at is not None and hidden_at >= len(stack):
             flush_hidden()
 
-    def last_index(name):
-        if not open_names[name]:
-            return None
-        for i in range(len(stack) - 1, -1, -1):
-            if stack[i] == name:
-                return i
-        return None
-
-    for m in TAG.finditer(markup):
-        emit(markup[pos:m.start()])
-        pos = m.end()
-        closing, name, raw_attrs = m.group(1), m.group(2).lower(), m.group(3)
+    for text, closing, name, raw_attrs in _read_tags(markup, collect):
+        emit(text)
+        if name is None:
+            if raw_attrs and hidden_at is None:
+                flush_hidden()  # a faint run before it is its own block
+                hidden_at = len(stack)
+            if raw_attrs:
+                collect(raw_attrs)  # an instruction may be split by the tags in it
+                part = hidden_parts.pop()  # cleaned here, as the block below counts the invisible characters
+                hidden_parts.extend(dict.fromkeys(clean_text(p)[0] for p in (part, part.translate(CONTROL_AS_SPACE))))
+            emit(raw_attrs)
+            break
         if name in BLOCK:
             emit("\n")
         if closing:
-            index = (p_at[-1] if p_at else None) if name == "p" else last_index(name)
-            if index is not None:
-                pop_to(index)
+            opened = p_at[-1:] if name == "p" else open_at.get(name)
+            if opened and opened[-1] is not None:
+                pop_to(opened[-1])
             continue  # a closer with no matching opener is ignored
         new_p_scope = False
         if name not in VOID:
@@ -805,16 +908,16 @@ def clean_html(markup: str):
                     pop_to(len(stack) - 1)
                 else:
                     new_p_scope = True
-        is_nav = bool(nav_at) or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
+        is_nav = nav_from is not None or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
         is_hidden = (hidden_at is not None) or _is_hidden(raw_attrs, name)
         if is_hidden and not is_nav:
-            for u in URL.findall(html.unescape(raw_attrs)):
+            for u in URL.findall(_unescape(raw_attrs)):
                 hidden_parts.append(u)
         if name in VOID:
             continue
+        idx = len(stack)
         stack.append(name)
-        open_names[name] += 1
-        idx = len(stack) - 1
+        open_at.setdefault(name, []).append(idx)
         if name == "p":
             p_at.append(idx)
         elif name in BUTTON_SCOPE or new_p_scope:
@@ -836,18 +939,17 @@ def clean_html(markup: str):
         faint = (fg == "clear" and not any(draws.values())) or (
             isinstance(fg, tuple) and isinstance(bg, tuple) and _contrast(fg, bg) < LOW_CONTRAST)
         paint.append((fg, bg, faint, draws))
-        if is_nav:
-            nav_at.add(idx)
+        if is_nav and nav_from is None:
+            nav_from = idx
         if hidden_at is None and faint and not is_hidden and not is_nav:
-            hidden_parts.extend(URL.findall(html.unescape(raw_attrs)))
+            hidden_parts.extend(URL.findall(_unescape(raw_attrs)))
         if hidden_at is None and _is_hidden(raw_attrs, name):
             if hidden_buf:
                 flush_hidden()  # a faint run before it is its own block
             hidden_at = idx
-    emit(markup[pos:])
     flush_hidden()
 
-    text, page_text = (_fold(html.unescape("".join(parts))) for parts in (visible, page))
+    text, page_text = (_fold(_unescape("".join(parts))) for parts in (visible, page))
     return text, {"hidden_blocks": hidden_blocks, "hidden_text": "\n".join(hidden_parts), "page_text": page_text}
 
 
@@ -945,7 +1047,7 @@ def guard(raw: str, mode: str):
         text, hidden_text, hidden_blocks, page_text = raw, "", [], raw
     split = page_text != text  # low-contrast text was taken out of the page
     decoded = [text, hidden_text]
-    spaced = [part.translate(dict.fromkeys(map(ord, CONTROL), " ")) for part in decoded]
+    spaced = [part.translate(CONTROL_AS_SPACE) for part in decoded]
     text, tf = clean_text(text)
     hidden_text, hidden_tf = clean_text(hidden_text)
     # Invisible characters inside hidden content count and alarm like visible
