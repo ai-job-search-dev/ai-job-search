@@ -460,6 +460,9 @@ def main():
     all_companies = []
     for ws in wb.worksheets:
         print(f"  Parsing sheet: {ws.title}")
+        # Read-only mode trusts the sheet's stored used range. Some exporters
+        # always store "A1", which cuts the table down to its first cell.
+        ws.reset_dimensions()
         companies = parse_sheet(ws, sheet_label=ws.title)
         all_companies.extend(companies)
 
