@@ -16,12 +16,16 @@ except ImportError:
 
 TOOL = Path(__file__).resolve().parent.parent / "tools" / "convert_salary_excel.py"
 SHEET = "xl/worksheets/sheet1.xml"
+NOTES = "xl/worksheets/sheet2.xml"
 
 
 @unittest.skipUnless(openpyxl, "requires optional openpyxl (installed in CI)")
 class DimensionCLI(unittest.TestCase):
-    def convert(self, dimension, reverse_cells=False):
-        """Convert a three-company table whose sheet XML carries `dimension` as its used range."""
+    def convert(self, dimension, reverse_cells=False, damaged_notes=False):
+        """Convert a three-company table whose sheet XML carries `dimension` as its used range.
+
+        `damaged_notes` adds a second sheet without a table, with a number in row 25 that can't be read.
+        """
         with TemporaryDirectory() as directory:
             root = Path(directory)
             saved = root / "saved.xlsx"
@@ -36,6 +40,11 @@ class DimensionCLI(unittest.TestCase):
                 sheet.append(["Acme Corp", "Aarhus", 12, 105])
                 sheet.append(["Other Corp", None, 20, 108])
                 sheet.append(["Third Corp", "Odense", 30])
+                if damaged_notes:
+                    notes = book.create_sheet("Notes")
+                    for number in range(1, 25):
+                        notes.append([f"Note {number}"])
+                    notes.append([15])
                 book.save(saved)
             finally:
                 book.close()
@@ -47,6 +56,9 @@ class DimensionCLI(unittest.TestCase):
                         self.assertEqual(replaced, 1)
                         if reverse_cells:
                             data = re.sub(rb"(<row [^>]*>)(.*?)(</row>)", self.reverse_row, data)
+                    if damaged_notes and name == NOTES:
+                        data, replaced = re.subn(rb"<v>15</v>", b"<v>1,5</v>", data)
+                        self.assertEqual(replaced, 1)
                     target.writestr(name, data)
 
             result = subprocess.run(
@@ -61,8 +73,8 @@ class DimensionCLI(unittest.TestCase):
         cells = re.findall(rb"<c [^>]*/>|<c .*?</c>", match[2])
         return match[1] + b"".join(reversed(cells)) + match[3]
 
-    def assert_whole_table(self, dimension, reverse_cells=False):
-        self.assertEqual(self.convert(dimension, reverse_cells), [
+    def assert_whole_table(self, dimension, **options):
+        self.assertEqual(self.convert(dimension, **options), [
             {"company": "Acme Corp", "city": "Aarhus", "categories": {
                 "all_employees": {"count": 12, "index": 105.0}}},
             {"company": "Other Corp", "city": "", "categories": {
@@ -88,6 +100,9 @@ class DimensionCLI(unittest.TestCase):
 
     def test_cells_out_of_column_order(self):
         self.assert_whole_table(b'<dimension ref="A1:D6"/>', reverse_cells=True)
+
+    def test_damaged_cell_far_down_in_another_sheet(self):
+        self.assert_whole_table(b'<dimension ref="A1:D6"/>', damaged_notes=True)
 
     def test_correct_used_range(self):
         self.assert_whole_table(b'<dimension ref="A1:D6"/>')

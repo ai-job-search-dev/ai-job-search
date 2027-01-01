@@ -466,7 +466,7 @@ def main():
         # rightmost one if the cells are out of order, so set one width for all.
         stored_width = ws.max_column or 0
         ws.reset_dimensions()
-        width = max([stored_width, *(len(row) for row in ws.iter_rows(values_only=True))])
+        width = max([stored_width, *(len(row) for row in ws.iter_rows(max_row=10, values_only=True))])
         companies = parse_sheet(ws, sheet_label=ws.title, max_col=width or None)
         all_companies.extend(companies)
 
