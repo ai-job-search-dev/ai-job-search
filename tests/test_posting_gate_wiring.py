@@ -153,7 +153,8 @@ class ScrapeWiring(unittest.TestCase):
         self.assertIn("Read only the **cleaned** text", self.step2)
 
     def test_the_gate_comes_before_the_fields_are_read(self):
-        self.assertLess(self.step2.index("posting_guard"), self.step2.index("key requirements"))
+        command = "--format plain | python3 tools/posting_guard.py --text --json"
+        self.assertLess(self.step2.index(command), self.step2.index("key requirements"))
 
     def test_detail_is_never_piped_as_json(self):
         """JSON writes a line break as a backslash and an n, so the gate sees one
@@ -172,7 +173,11 @@ class ScrapeWiring(unittest.TestCase):
     def test_flagged_postings_reach_the_user(self):
         step5 = re.search(r"### Step 5: Present Results(.*?)(?=\n### Step 6)", self.text, re.DOTALL).group(1)
         self.assertRegex(step5, r"(?m)^guard: .*⚠")
-        self.assertIn("exit 1", step5, "a hidden-only page (exit 1 with ⚠) is flagged too")
+        self.assertRegex(
+            step5,
+            r"⚠ verdict, whatever its exit code, add\s+one `guard:` line",
+            "a readable flagged posting exits 0, a hidden-only page exits 1",
+        )
 
     def test_health_mode_detail_is_gated_too(self):
         step = re.search(r"### Step 4\.75(.*?)(?=\n### Step 5)", self.text, re.DOTALL).group(1)

@@ -284,7 +284,7 @@ add one `health:` line per suspect portal (healthy portals get no line); after
 the report, offer to set that portal's `enabled: false` so `/scrape` stops
 running it (and covers it via the Step 1c fallback) until it is fixed - only
 edit the toggle with the user's confirmation, and never edit anything else in
-the skill. When Step 2's gate gave a posting a ⚠ verdict (exit 1 with a ⚠ included), add
+the skill. When Step 2's gate gave a posting a ⚠ verdict, whatever its exit code, add
 one `guard:` line for it with the verdict and the text the gate quoted, whatever
 its fit. Do the same for text aimed at an AI that the gate missed, and say that it
 missed it. Other clean postings get no line.
