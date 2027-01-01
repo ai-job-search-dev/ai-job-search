@@ -58,14 +58,16 @@ def _hire_date(data, today):
     for r in data["rows"]:
         if r["status"].strip().lower() != "hired" or not r["_a"]:
             continue
-        try:
-            with open(os.path.join(data["archives"][r["_a"]][0], "outcome.md"), encoding="utf-8") as fh:
-                m = RESOLVED.search(fh.read())
-        except (OSError, ValueError):
-            continue
-        d = _day(m.group(1), today) if m else None
-        if d and d <= today:  # a typo'd future date would inflate the days
-            found.append(d)
+        dirs = data["archives"][r["_a"]][0]
+        for d_path in ([dirs] if isinstance(dirs, str) else dirs):
+            try:
+                with open(os.path.join(d_path, "outcome.md"), encoding="utf-8") as fh:
+                    m = RESOLVED.search(fh.read())
+            except (OSError, ValueError):
+                continue
+            d = _day(m.group(1), today) if m else None
+            if d and d <= today:  # a typo'd future date would inflate the days
+                found.append(d)
     return max(found) if found else None
 
 

@@ -132,7 +132,9 @@ def load(root="."):
         # older rule (hyphens, dots kept) or by hand, and names with vowel signs, still match.
         # Folders that share a key (an old-rule archive next to the one /outcome writes now) merge
         # their ticks, so none is lost and the result does not depend on sort order.
-        arch.setdefault(folder_name(os.path.basename(os.path.normpath(d)), ""), (d, []))[1].extend(
+        entry = arch.setdefault(folder_name(os.path.basename(os.path.normpath(d)), ""), ([], []))
+        entry[0].append(d)
+        entry[1].extend(
             (t.lower(), n) for t, n in re.findall(r"- \[( |x|X)\] (.+)", stages_section(txt)))
 
     def find_arch(r):

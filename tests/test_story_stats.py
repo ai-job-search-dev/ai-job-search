@@ -236,6 +236,31 @@ class StoryStatsTests(unittest.TestCase):
             "postings_scanned", "postings_scored", "portals_used", "applications", "interviews",
             "offers", "hired", "days_to_hire", "days_basis", "notes"})
 
+    def test_hire_date_reads_merged_archive_folders_regardless_of_sort_order(self):
+        # Legacy rule kept hyphens/dots; current rule strips them. Both share one folder_name key,
+        # and "-" (ASCII 45) sorts before "r" (ASCII 114).
+        rows = [("Acme-Robotics", "Senior Widget Engineer", "hired", "2026-08-20")] + ROWS[1:]
+        legacy = Path(self.tmp) / "documents" / "applications" / "acme-robotics_senior_widget_engineer"
+        legacy.mkdir(parents=True)
+        (legacy / "cv.pdf").write_bytes(b"%PDF")
+        self.standard(tracker_rows=rows, outcomes={"acmerobotics_senior_widget_engineer": OUTCOME})
+        r = story_stats.collect(self.tmp, today=TODAY)
+        self.assertEqual((r["days_basis"], r["days_to_hire"]), ("hire", 80))
+        p = subprocess.run([sys.executable, "tools/story_stats.py", "--root", self.tmp],
+                           cwd=REPO_ROOT, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0)
+        cli = json.loads(p.stdout)
+        self.assertEqual(cli["days_basis"], "hire")
+
+    def test_hire_date_takes_latest_date_across_merged_archive_folders(self):
+        rows = [("Acme-Robotics", "Senior Widget Engineer", "hired", "2026-08-20")] + ROWS[1:]
+        self.standard(tracker_rows=rows, outcomes={
+            "acme-robotics_senior_widget_engineer": "**Date resolved:** 2026-09-15\n",
+            "acmerobotics_senior_widget_engineer": OUTCOME,
+        })
+        r = story_stats.collect(self.tmp, today=TODAY)
+        self.assertEqual((r["days_basis"], r["days_to_hire"]), ("hire", 80))
+
 
 if __name__ == "__main__":
     unittest.main()
