@@ -53,7 +53,10 @@ Checks:
    so the frontmatter is a second permission allowlist. Catches bare Bash and
    glob grants. The same files may carry no frontmatter `hooks` and no
    !`command` dynamic-context line: both run a command when the skill or
-   command loads, before any prompt. The settings.json `ask` and `deny` lists
+   command loads, before any prompt. A header line outside the plain
+   `key: value` and indented-list forms fails, here and in check 5, because
+   Claude Code may read a grant in it that this guard does not. The
+   settings.json `ask` and `deny` lists
    are also required to keep every rule in REQUIRED_ASK_RULES /
    REQUIRED_DENY_RULES.
 5. Agent definitions — every .claude/agents/*.md must declare `tools:` (a
@@ -363,6 +366,10 @@ ALLOWED_AGENT_PERMISSION_MODES = {"default", "manual", "plan"}
 # skill loads and splices its output into the prompt, with no permission check.
 DYNAMIC_CONTEXT = re.compile(r"!`[^`\n]+`")
 
+# Characters str.splitlines() breaks on but YAML 1.2 keeps inside a line; a
+# line this guard splits and YAML does not is a grant this guard never sees.
+FOREIGN_LINE_BREAK = re.compile("[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+
 
 def _key(name: str) -> str:
     """Frontmatter key spelling-insensitive: permissionMode, permission-mode, ..."""
@@ -374,49 +381,76 @@ _FRONTMATTER_KEY = re.compile(r"^([A-Za-z0-9_-]+):\s*(.*)$")
 def _frontmatter(text: str):
     """Parse the YAML-ish frontmatter the repo's skills use, stdlib only.
 
-    Returns a dict, or None when the file has no frontmatter. Handles
-    `key: value`, folded/literal scalars (`key: >` / `key: |` followed by
-    indented lines), and `key:` followed by `- item` lines. Indented lines
-    never start a key, so a folded description mentioning "Bash" cannot be
-    mistaken for a grant. Anything fancier than that is not used here, and
-    an unrecognised shape surfaces as a missing key rather than a crash.
+    Returns (dict, problems), or (None, []) when the file has no frontmatter.
+    Each value is the raw text of its `key:` line plus every indented line
+    under it (a leading `- ` dropped), so whatever scalar or list YAML builds
+    from those lines, its tokens are all in the value this guard checks.
+    Indented lines never start a key, so a folded description mentioning
+    "Bash" cannot be mistaken for a grant. A line outside that shape is a
+    problem, not a skip: a real YAML parser may read it as a grant. So is
+    `---` inside a line: Claude Code ends the header there, and an agent whose
+    `tools:` comes after it gets every tool.
     """
-    text = text.lstrip("﻿")  # a BOM from a Windows editor is not content
-    if not text.startswith("---"):
-        return None
+    text = text.lstrip("\ufeff")  # a BOM from a Windows editor is not content
+    nl_lines = text.split("\n")
+    if nl_lines[0].rstrip() != "---":
+        return None, []
+    close = next((i for i in range(1, len(nl_lines)) if nl_lines[i].rstrip() == "---"), len(nl_lines))
+    foreign = FOREIGN_LINE_BREAK.search("\n".join(nl_lines[: close + 1]))
+    if foreign:
+        return {}, [f"character {foreign.group()!r} that YAML and this guard split into lines differently"]
     lines = text.splitlines()
-    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
     if end is None:
-        return None
+        return None, []
     data: dict = {}
+    problems: list[str] = []
+    seen = set()
     key = None
-    for raw in lines[1:end]:
+    comments = False  # may an indented `#` line here only be a comment?
+    for number, raw in enumerate(lines[1:end], start=2):
+        if "---" in raw:
+            problems.append(f"line {number}: `---` inside the header: {raw!r}")
+        if not raw.strip() or raw.startswith("#"):
+            continue
         if raw[:1] in (" ", "\t"):
             if key is None:
+                problems.append(f"line {number}: indented line outside any key: {raw!r}")
                 continue
             stripped = raw.strip()
+            if comments and stripped.startswith("#"):
+                continue
+            # After a quote or a block marker, a `#` line can be text, not a comment.
+            comments = comments and not any(char in stripped for char in "\"'|>")
             if stripped.startswith("- "):
-                if not isinstance(data[key], list):
-                    data[key] = []
-                data[key].append(stripped[2:].strip())
-            elif isinstance(data[key], str):
-                data[key] = (data[key] + " " + stripped).strip()
+                stripped = stripped[2:]
+            data[key] = (data[key] + ", " + stripped) if data[key] else stripped
             continue
         match = _FRONTMATTER_KEY.match(raw)
         if not match:
+            problems.append(f"line {number}: unsupported frontmatter syntax: {raw!r}")
             key = None
             continue
         key, value = match.group(1), match.group(2).strip()
+        if _key(key) in seen:
+            problems.append(f"line {number}: duplicate key {key!r}")
+        seen.add(_key(key))
+        comments = value == ""
         data[key] = "" if value in (">", "|", ">-", "|-") else value
-    return data
+    return data, problems
 
 
-def _tool_entries(value) -> list:
-    """Split an `allowed-tools` value into entries (string or list form)."""
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    if not isinstance(value, str):
-        return []
+def _header_problems(rel: str, problems: list) -> list:
+    return [
+        f"{rel}: frontmatter {problem}. This guard reads only plain `key: value` lines and "
+        "indented lists, and fails closed on anything else, which Claude Code might read as "
+        "a grant. Rewrite the line in that form."
+        for problem in problems
+    ]
+
+
+def _tool_entries(value: str) -> list:
+    """Split an `allowed-tools` or `tools` value into entries."""
     value = value.strip()
     if value.startswith("[") and value.endswith("]"):  # YAML flow list
         value = value[1:-1]
@@ -469,7 +503,8 @@ def check_skill_tool_grants() -> None:
                 "permission check, so this is a pre-approved shell command. Move it into a step "
                 "the model runs, where settings.json decides."
             )
-        data = _frontmatter(text)
+        data, problems = _frontmatter(text)
+        errors.extend(_header_problems(rel, problems))
         if data is not None and "hooks" in {_key(k) for k in data}:
             errors.append(
                 f"{rel}: frontmatter `hooks`. A skill or command hook runs its command with no "
@@ -477,8 +512,11 @@ def check_skill_tool_grants() -> None:
                 "hooks (SECURITY.md), and settings.json hooks are held to ALLOWED_HOOKS."
             )
         if data is None:
-            if path in commands:
-                continue  # commands may omit frontmatter entirely
+            # A command may omit frontmatter, but not leave it unterminated: Claude
+            # Code also accepts `---x` and an indented `---` as the closing line.
+            # A longer rule (`-----`) opens no header.
+            if path in commands and not re.match(r"---(?!-)", text.lstrip("\ufeff")):
+                continue
             errors.append(f"{rel}: missing or unterminated frontmatter (expected --- ... ---)")
             continue
         # A portal skill may grant exactly its own CLI and nothing else - that is
@@ -1267,13 +1305,14 @@ def check_agent_tool_grants() -> None:
     for path in sorted((ROOT / ".claude" / "agents").rglob("*.md")):
         rel = path.relative_to(ROOT).as_posix()
         try:
-            data = _frontmatter(path.read_text(encoding="utf-8"))
+            data, problems = _frontmatter(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"{rel}: unreadable (must be UTF-8): {exc}")
             continue
         if data is None:
             errors.append(f"{rel}: missing or unterminated frontmatter (expected --- ... ---)")
             continue
+        errors.extend(_header_problems(rel, problems))
         keyed = {_key(k): v for k, v in data.items()}
         mode = keyed.get("permissionmode")
         if mode is not None and str(mode).strip().strip("'\"") not in ALLOWED_AGENT_PERMISSION_MODES:
@@ -1288,14 +1327,14 @@ def check_agent_tool_grants() -> None:
         ):
             if key in keyed:
                 errors.append(f"{rel}: frontmatter `{key}`: an agent-scoped entry {why}.")
-        if "tools" not in data or not _tool_entries(data.get("tools")):
+        if not _tool_entries(data.get("tools", "")):
             errors.append(
                 f"{rel}: no `tools:` key - an agent without one gets every tool, including "
                 "Edit, Write and Bash. Shipped agents read untrusted posting text; declare "
                 f"an explicit list drawn from {sorted(ALLOWED_AGENT_TOOLS)}."
             )
             continue
-        for entry in _tool_entries(data.get("tools")):
+        for entry in _tool_entries(data["tools"]):
             if entry in ALLOWED_AGENT_TOOLS:
                 continue
             if "(" in entry:
