@@ -61,6 +61,10 @@ with --json, otherwise a list with each quote as a JSON string), then
 `--- text ---` and the cleaned text, or `saved=<path>` when --out is given. A
 quote in the findings never contains that marker, so the first
 `--- text ---` is always the real one and all that follows it is the posting.
+A page that shows its posting only through a script has little or no text of
+its own; when it carries the posting as schema.org JobPosting data, that is
+read as the posting and the verdict line ends `[text read from the page's
+JobPosting data]`.
 Exit 0 when a posting is evaluated; 1 when the input has no text
 to evaluate: the run writes no cleaned posting and removes an existing --out
 file, so a cleaned posting left there by an earlier run is never read as this
@@ -1036,12 +1040,121 @@ def verdict(findings: dict) -> str:
     return "posting_guard: clean"
 
 
+# A page that draws the posting with a script (every jobs.ashbyhq.com posting)
+# has only its title in the markup: the cleaned text was 28 to 60 characters
+# on 8 of 8 such pages, under a `clean` verdict. The same pages carry the whole
+# posting as schema.org JobPosting data, the copy search engines read. When
+# the page's own text is shorter than APP_SHELL_MAX, that description is read
+# as the posting, through the same cleaning as any markup, and the verdict
+# says where the text came from. 3,738 real descriptions measured for #881
+# were all over 1,900 characters, so a real page is never under the limit.
+APP_SHELL_MAX = 200
+LD_JSON_TYPE = "application/ld+json"
+LD_JSON_MAX = 2_000_000
+JOBPOSTING_NOTE = "text read from the page's JobPosting data"
+
+
+def _words(value) -> str:
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def _job_place(location) -> str:
+    places = []
+    for place in location if isinstance(location, list) else [location]:
+        address = place.get("address") if isinstance(place, dict) else None
+        if isinstance(address, dict):
+            parts = [_words(address.get(k)) for k in ("addressLocality", "addressRegion", "addressCountry")]
+            places.append(", ".join(part for part in parts if part))
+        else:
+            places.append(_words(address))
+    return "; ".join(place for place in places if place)
+
+
+def _ld_json_blocks(markup: str):
+    """(start, end, content) of each <script type="application/ld+json"> block.
+
+    Found from the type string outwards with plain searches, so a page of
+    unclosed `<script ` openers costs one pass, not one pass per opener.
+    """
+    lower = markup.lower()
+    pos = 0
+    while True:
+        at = lower.find(LD_JSON_TYPE, pos)
+        if at < 0:
+            return
+        pos = at + len(LD_JSON_TYPE)
+        start = lower.rfind("<script", max(0, at - 200), at)
+        close = lower.find(">", at)
+        if start < 0 or close < 0 or ">" in lower[start:at]:
+            continue  # the type string is not inside a script start tag
+        end = lower.find("</script", close)
+        end = len(markup) if end < 0 else end
+        yield start, end, markup[close + 1:end]
+        pos = max(pos, end)
+
+
+def jobposting_markup(markup: str):
+    """(markup, start, end) for the first schema.org JobPosting in the page's JSON-LD, or None.
+
+    Title, employer, place and employment type become lines of their own,
+    escaped; the description is the employer's markup and is returned as it
+    is, for clean_html to treat like any page. start and end locate the
+    script block it came from.
+    """
+    for start, end, content in _ld_json_blocks(markup):
+        if len(content) > LD_JSON_MAX:
+            continue
+        try:
+            data = json.loads(content)
+        except (ValueError, RecursionError):
+            continue
+        items = data if isinstance(data, list) else [data]
+        if isinstance(data, dict) and isinstance(data.get("@graph"), list):
+            items = items + data["@graph"]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("@type")
+            if "JobPosting" not in (kind if isinstance(kind, list) else [kind]):
+                continue
+            description = item.get("description")
+            if not isinstance(description, str) or not description.strip():
+                continue
+            if "<" not in description and "&lt;" in description:
+                description = html.unescape(description)  # markup stored entity-escaped
+            employer = item.get("hiringOrganization")
+            head = [
+                _words(item.get("title")),
+                _words(employer.get("name") if isinstance(employer, dict) else employer),
+                _job_place(item.get("jobLocation")),
+                _words(item.get("employmentType")),
+            ]
+            lines = "".join(f"<p>{html.escape(line)}</p>" for line in head if line)
+            return f"{lines}<div>{description}</div>", start, end
+    return None
+
+
 def guard(raw: str, mode: str):
     """Run the whole gate. mode: "html", "text" or "auto". Returns (cleaned, findings)."""
     if mode == "auto":
         mode = "html" if HTML_HINT.search(raw) else "text"
+    from_data = False
     if mode == "html":
         text, hf = clean_html(raw)
+        if len(text) < APP_SHELL_MAX:
+            found = jobposting_markup(raw)
+            data_text, data_hf = clean_html(found[0]) if found else ("", None)
+            if len(data_text) > len(text):
+                from_data = True
+                # The block is now read as the posting; scanning its JSON text as
+                # hidden content too would report each of its findings twice.
+                text, hf = clean_html(raw[:found[1]] + raw[found[2]:])
+                text = "\n\n".join(part for part in (text, data_text) if part)
+                hf = {
+                    "hidden_text": "\n".join([hf["hidden_text"], data_hf["hidden_text"]]),
+                    "hidden_blocks": hf["hidden_blocks"] + data_hf["hidden_blocks"],
+                    "page_text": "\n\n".join(part for part in (hf["page_text"], data_hf["page_text"]) if part),
+                }
         hidden_text, hidden_blocks, page_text = hf["hidden_text"], hf["hidden_blocks"], hf["page_text"]
     else:
         text, hidden_text, hidden_blocks, page_text = raw, "", [], raw
@@ -1079,6 +1192,9 @@ def guard(raw: str, mode: str):
         findings["verdict"] = NO_TEXT_VERDICT
     else:
         findings["verdict"] = verdict_line
+    if from_data:
+        findings["text_source"] = "jobposting_data"
+        findings["verdict"] += f" [{JOBPOSTING_NOTE}]"
     return text, findings
 
 
