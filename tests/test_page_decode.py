@@ -8,12 +8,13 @@ These tests pin that declared legacy charsets are honoured, and that anything
 which decoded cleanly before still decodes to exactly the same string.
 """
 import sys
+import time
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
-from page_decode import decode_page, declared_codec  # noqa: E402
+from page_decode import HEADER_CHARSET, decode_page, declared_codec  # noqa: E402
 
 
 def page(body: str, head: str = "") -> str:
@@ -45,6 +46,22 @@ class LegacyCharsets(unittest.TestCase):
     def test_utf16_byte_order_mark(self):
         text = page("<p>Ingeniør</p>")
         self.assertIn("Ingeniør", decode_page(text.encode("utf-16")))
+
+
+class HeaderCharset(unittest.TestCase):
+    def test_label_is_read_with_or_without_quotes_and_spaces(self):
+        for header in ("text/html; charset=windows-1251", 'text/html;charset="windows-1251"',
+                       "text/html; Charset = ' windows-1251 '"):
+            with self.subTest(header=header):
+                self.assertEqual(HEADER_CHARSET.search(header).group(1), "windows-1251")
+
+    def test_a_long_run_of_spaces_does_not_stall_the_search(self):
+        # curl has finished by then, so its time limit does not cover this. The
+        # header took over ten seconds when the spaces could be split in many ways.
+        header = "text/html; charset=" + " " * 40_000 + "@"
+        start = time.perf_counter()
+        self.assertIsNone(HEADER_CHARSET.search(header))
+        self.assertLess(time.perf_counter() - start, 1)
 
 
 class UnchangedBehaviour(unittest.TestCase):

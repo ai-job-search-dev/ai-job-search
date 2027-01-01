@@ -23,7 +23,7 @@ file decodes it with no knowledge of the header.
 import re
 
 PRESCAN_BYTES = 1024
-HEADER_CHARSET = re.compile(r";\s*charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]+)", re.I)
+HEADER_CHARSET = re.compile(r";\s*charset\s*=[\s\"']*([A-Za-z0-9._:-]+)", re.I)
 TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 META_CHARSET = re.compile(rb"<meta\b[^>]*?charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]+)", re.I)
 
