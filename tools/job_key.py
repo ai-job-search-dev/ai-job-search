@@ -78,6 +78,7 @@ HASH_LEN = 6
 # be surprised by the next punctuation mark a job board invents.
 _NON_SLUG = re.compile(r"[^a-z0-9]+")
 _JOB_ID = re.compile(r"(\d{6,})")
+_URL_HOST = re.compile(r"^(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*", re.IGNORECASE)
 
 
 # Latin letters with no NFKD decomposition, which the ASCII fold would otherwise
@@ -163,7 +164,9 @@ def _url_id(url: str) -> str:
     that employer one key, so every word with a digit counts, from that number
     to the end of the path. The query can carry tracking numbers and is read
     only when the path has no long number (saramin.co.kr/...?rec_idx=55177923).
+    The host is never read: a long number there is the site's.
     """
+    url = _URL_HOST.sub("", url)
     path = unquote(re.split(r"[?#;]", url)[0])
     match = _JOB_ID.search(path)
     if match:

@@ -118,6 +118,14 @@ class MakeKey(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(make_key("Acme", "분석가", url=url), f"acme_{title_half}")
 
+    def test_number_in_the_host_does_not_stand_for_the_posting(self):
+        host = "https://project1234567.tilda.ws"
+        self.assertEqual(make_key("Acme", "분석가", url=f"{host}/jobs/7654321"), "acme_7654321")
+        self.assertEqual(make_key("Acme", "분석가", url=f"{host}?id=7654321"), "acme_7654321")
+        # No other long number: the whole URL tells the postings apart.
+        keys = {make_key("Acme", "분석가", url=f"{host}/{page}") for page in ("analyst", "engineer")}
+        self.assertEqual(len(keys), 2)
+
     def test_url_variants_of_one_posting_keep_one_key(self):
         linkedin = "https://kr.linkedin.com/jobs/view/3d-x-4461771225"
         rocketpunch = "https://www.rocketpunch.com/jobs/137443"
