@@ -149,6 +149,19 @@ class ScrapeStateTests(unittest.TestCase):
         self.assertEqual(out["selected"], [csharp])
         self.assertEqual(len(self.run_tool("store", [csharp])["added"]), 1)
 
+    def test_second_non_latin_posting_of_one_employer_is_not_dropped(self):
+        # robota.ua URLs carry the employer's number before the posting's. Keyed
+        # on that one alone, the second posting was counted as already seen.
+        extra = {"first_seen": "2026-12-30", "posted_date": None, "deadline": None, "fit": "medium",
+                 "status": "new", "portal": "websearch", "source": "websearch"}
+        first = {"title": "Інженер з ремонту електронного обладнання", "company": "Ajax Systems",
+                 "url": "https://robota.ua/company3235793/vacancy10601228", **extra}
+        second = {"title": "Операційний Менеджер", "company": "Ajax Systems",
+                  "url": "https://robota.ua/company3235793/vacancy10950610", **extra}
+        self.assertEqual(len(self.run_tool("store", [first])["added"]), 1)
+        out = self.run_tool("candidates", [first, second])
+        self.assertEqual((out["selected"], out["already_seen"]), ([second], 1))
+
     def test_store_creates_missing_history_and_rejects_partial_entries_without_writing(self):
         good = {
             "title": "Builder", "company": "Fresh", "url": "https://jobs.test/fresh",

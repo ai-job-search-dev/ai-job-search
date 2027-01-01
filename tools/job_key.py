@@ -61,6 +61,7 @@ import tempfile
 import unicodedata
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rank_state import check_state_target
@@ -77,6 +78,7 @@ HASH_LEN = 6
 # be surprised by the next punctuation mark a job board invents.
 _NON_SLUG = re.compile(r"[^a-z0-9]+")
 _JOB_ID = re.compile(r"(\d{6,})")
+_URL_HOST = re.compile(r"^(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*", re.IGNORECASE)
 
 
 # Latin letters with no NFKD decomposition, which the ASCII fold would otherwise
@@ -153,6 +155,27 @@ def _cap(slug: str, limit: int) -> str:
     return f"{slug[:limit].rstrip('-')}-{digest}"
 
 
+def _url_id(url: str) -> str:
+    """The posting's id from its URL, or "" when the URL has no long number.
+
+    The first long number is not always the posting's: some boards put the
+    employer's there, as in robota.ua/company3235793/vacancy10601228 or
+    tenshoku.mynavi.jp/jobinfo-271461-1-100-1. Alone it gives all postings of
+    that employer one key, so every word with a digit counts, from that number
+    to the end of the path. The query can carry tracking numbers and is read
+    only when the path has no long number (saramin.co.kr/...?rec_idx=55177923).
+    The host is never read: a long number there is the site's.
+    """
+    url = _URL_HOST.sub("", url)
+    path = unquote(re.split(r"[?#;]", url)[0])
+    match = _JOB_ID.search(path)
+    if match:
+        words = slugify(path[match.start():]).split("-")
+        return _cap("-".join(w for w in words if re.search(r"\d", w)), TITLE_MAX)
+    match = _JOB_ID.search(url)
+    return match.group(1) if match else ""
+
+
 def make_key(company: str, title: str, url: str = "") -> str:
     """The canonical seen_jobs.json key for one posting."""
     company_slug = _cap(slugify(company), COMPANY_MAX)
@@ -173,9 +196,9 @@ def make_key(company: str, title: str, url: str = "") -> str:
         # own numeric id is the stable handle; a surviving fragment stays as a
         # readable prefix only. Never emit a bare "company_" prefix.
         fragment = title_slug
-        match = _JOB_ID.search(url or "")
-        if match:
-            title_slug = f"{fragment}-{match.group(1)}" if fragment else match.group(1)
+        job_id = _url_id(url or "")
+        if job_id:
+            title_slug = f"{fragment}-{job_id}" if fragment else job_id
         else:
             basis = slugify(unicodedata.normalize("NFKD", str(title or url or "")))
             # Hash the URL alone when there is one. The URL is the posting's
