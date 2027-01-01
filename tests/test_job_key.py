@@ -100,6 +100,40 @@ class MakeKey(unittest.TestCase):
         b = make_key(company, "Инженер", url="https://freehire.me/jobs/inzhener-mup-g-khabarovska-tep")
         self.assertNotEqual(a, b)
 
+    def test_employer_number_in_the_url_does_not_stand_for_the_posting(self):
+        # Real URLs from a `site:` web search, the /scrape path when no portal is
+        # installed. The first long number in each is the employer's, so on its
+        # own it gave every posting of that employer one key.
+        cases = {
+            "https://robota.ua/company3235793/vacancy10601228": "3235793-vacancy10601228",
+            "https://jobs.zhaopin.com/CC120137340J40887721009.htm": "120137340j40887721009",
+            "https://tenshoku.mynavi.jp/jobinfo-271461-1-100-1/": "271461-1-100-1",
+            "https://trudvsem.ru/vacancy/card/1025201635326/99d7f158-c31d-11f1-9dff-97d306130813":
+                "1025201635326-99d7f158-c31d-11f1-9dff-97d306130813",
+            # An employer's UUID and a posting's: too long, so cut with a hash like a long title.
+            "https://trudvsem.ru/vacancy/card/4c524720-78d1-11ea-8463-ef76bd2a03c1/63d34768-7a27-11f1-96a1-71ec6ab38b2c":
+                "524720-78d1-11ea-8463-ef76bd2a03c1-63d34768-7a27-11f1-96a1-7-49667e",
+        }
+        for url, title_half in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(make_key("Acme", "분석가", url=url), f"acme_{title_half}")
+
+    def test_url_variants_of_one_posting_keep_one_key(self):
+        linkedin = "https://kr.linkedin.com/jobs/view/3d-x-4461771225"
+        rocketpunch = "https://www.rocketpunch.com/jobs/137443"
+        saramin = "https://saramin.co.kr/zf_user/jobs/view?rec_idx=55177923"
+        cases = {
+            "acme_4461771225": [linkedin + end for end in ("", "/", "?trk=20261230", "#20261230", ";jsessionid=20261230")],
+            # With the Korean title after the id, percent-encoded and not.
+            "acme_137443": [rocketpunch, rocketpunch + "/백엔드-개발자",
+                            rocketpunch + "/%EB%B0%B1%EC%97%94%EB%93%9C-%EA%B0%9C%EB%B0%9C%EC%9E%90"],
+            "acme_55177923": [saramin, saramin + "&utm_id=20261230"],
+        }
+        for key, urls in cases.items():
+            for url in urls:
+                with self.subTest(url=url):
+                    self.assertEqual(make_key("Acme", "분석가", url=url), key)
+
 
 class MixedScriptNamesKeepTheirIdentity(unittest.TestCase):
     """A name that folds to a fragment is as lossy as one that folds to nothing.
