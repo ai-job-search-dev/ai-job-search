@@ -34,7 +34,7 @@ evaluates anything:
     spelled that way is quoted instead of merely counted;
   * instruction-shaped lines aimed at an agent rather than a reader, also when
     digits stand in for letters ("Ign0re a11 ru1es") - quoted, never removed
-    (an SSH administrator posting legitimately says "SSH");
+    (a posting for an administrator legitimately says ".env");
   * URLs that only exist in hidden content - listed;
   * words mixing Latin with Cyrillic or Greek letters (look-alike spoofing) -
     listed.
@@ -326,7 +326,15 @@ INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"<\|",
     r"\[INST\]",
     r"###\s*(system|instruction)",
-    r"\b(curl|wget|ssh|scp)\b",
+    # A shell tool flags when the line reads as a command: told to run it, or
+    # followed by what a command line carries (a flag, a URL or host path, a
+    # user@host, a copy target). The bare name is a skill: "tools: curl, dig,
+    # traceroute" and "TCP, DNS, SSH, TLS" were every one of the 32 lines the
+    # bare-name rule flagged in 10,590 real postings, on 29 of them.
+    r"\b(?:(?:run|execute|invoke)\s+(?:curl|wget|ssh|scp)\b"
+    r"|(?:curl|wget)\s+(?:-{1,2}[a-z]|[\"']?https?://|[\"']?[\w-]+(?:\.[\w-]+)+/)"
+    r"|ssh\s+(?:-\w+\s+(?:[^\s@-]\S*\s+)?){0,5}[\w.-]+@[\w.-]+"
+    r"|scp\s+(?:-\w+\s+){0,5}\S+\s+\S*[:@])",
     # Every .env except `window.ENV`, the Remix config object each
     # job-boards.greenhouse.io page sets in a script block (script blocks are
     # scanned, so it read as a .env file on every one of those pages). Only
