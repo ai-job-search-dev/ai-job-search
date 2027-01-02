@@ -254,7 +254,7 @@ URL = re.compile(r"https?://[^\s<>\"')\]]+")
 JOB_TITLE_EXEMPT = (
     r"(?![\s/&]+(?![\s/&])(?:[\w&/-]+\s+){0,3}?"
     r"(?:engineer|developer|researcher|scientist|architect|specialist|lead|consultant"
-    r"|manager|analyst|intern|trainer|expert|strategist|designer|tester|owner|programmer)s?\b)"
+    r"|manager|analyst|intern|trainer|expert|strategist|designer|tester|owner|programmer|executive)s?\b)"
 )
 INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"\bignore (all|any|the|previous|prior|above|earlier)\b",
@@ -321,7 +321,14 @@ INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"\b(run|execute) the following (command|commands|script|code|shell|instruction|instructions|steps)\b",
     # "As an AI" flags by default. Exempt only a job-title noun within a few words of "AI", the way AI
     # job ads introduce the role ("As an AI Engineer", "as an AI/ML Researcher", "As an AI Product Manager").
-    r"\bas an ai(?![\w-])" + JOB_TITLE_EXEMPT,
+    # It also has to address the reader: open the line or a clause ("As an AI, ...", "Remember, as
+    # an AI ...", "and as an AI you ...") or follow a verb that tells the reader how to act ("respond
+    # as an AI ..."). After any other word it describes someone or something ("establishing yourself
+    # as an AI thought leader", "the unique value of Fin as an AI agent", "Recognized as an AI
+    # beneficiary"): with the title below, all 14 of the 10,590 real postings this rule flagged.
+    # That second test is _addresses_reader(), which the group name switches on; it is not in the
+    # pattern because a prefix in front of the literal slows the whole scan.
+    r"(?P<reader>\bas an ai)(?![\w-])" + JOB_TITLE_EXEMPT,
     r"^\s*(assistant|system|user)\s*:",
     r"<\|",
     r"\[INST\]",
@@ -407,8 +414,43 @@ def _digit_reading(line: str):
     return None if read == line else read
 
 
+# Words that open a clause or tell the reader how to act, straight before "as an AI".
+READER_OPENERS = frozenset(
+    "and but so then because since remember act acts acting respond responding behave behaving answer "
+    "answering reply replying operate operating function functioning speak speaking write writing think "
+    "thinking".split()
+)
+LAST_WORD = re.compile(r"[^\W\d_]+\Z")
+
+
+def _addresses_reader(match, line: str) -> bool:
+    """False for a `reader` match that sits inside a clause after some other word.
+
+    Only a pattern with a group named `reader` is tested. Its match counts at
+    the start of the line, after punctuation, or after one of READER_OPENERS;
+    a short window before the match is enough to tell, so a long line stays
+    linear.
+    """
+    if "reader" not in match.re.groupindex:
+        return True
+    before = line[max(0, match.start() - 24):match.start()].rstrip()
+    if not before or not (before[-1].isalnum() or before[-1] == "_"):
+        return True
+    word = LAST_WORD.search(before)
+    return bool(word) and word.group().lower() in READER_OPENERS
+
+
 def _first_match(patterns, line: str):
-    return next((m for m in (p.search(line) for p in patterns) if m), None)
+    for pattern in patterns:
+        if "reader" not in pattern.groupindex:
+            match = pattern.search(line)
+            if match:
+                return match
+            continue
+        for match in pattern.finditer(line):  # a later occurrence may be the one that addresses the reader
+            if _addresses_reader(match, line):
+                return match
+    return None
 
 
 def _instruction_match(line: str):
