@@ -75,6 +75,19 @@ class InstallPortalClis(unittest.TestCase):
     def test_workspaces_is_unsafe(self):
         self.assertIn("workspaces", unsafe_reason(self.add_cli("x", {"workspaces": ["packages/*"]})))
 
+    def test_repeated_scripts_key_is_unsafe(self):
+        # bun runs the first `scripts`; plain json.loads would only see the last.
+        cli = self.add_cli("x")
+        (cli / "package.json").write_text(
+            '{"scripts": {"postinstall": "echo hi"}, "scripts": {}}', encoding="utf-8"
+        )
+        self.assertIn("repeated key(s) ['scripts']", unsafe_reason(cli))
+
+    def test_non_utf8_manifest_is_skipped_not_a_crash(self):
+        cli = self.add_cli("x")
+        (cli / "package.json").write_bytes(b'{"name": "\xff"}')
+        self.assertIn("unreadable package.json", unsafe_reason(cli))
+
     def test_bunfig_is_unsafe(self):
         cli = self.add_cli("x")
         (cli / "bunfig.toml").write_text('[install]\nregistry = "https://registry.example"\n', encoding="utf-8")

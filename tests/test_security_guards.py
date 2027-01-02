@@ -996,7 +996,9 @@ class GitignoreReadLikeGitTests(GuardRepoFixture):
         self.assertIn("documents/cv/.gitignore", result.stdout.replace("\\", "/"))
 
 
-class TrackedLocalSettingsTests(GuardRepoFixture):
+class GitIndexFixture(GuardRepoFixture):
+    """The fixture tree as a git checkout, for checks that read the index."""
+
     def _git(self, *args, **kwargs):
         return subprocess.run(
             ["git", *args], cwd=self.root, capture_output=True, encoding="utf-8",
@@ -1016,6 +1018,11 @@ class TrackedLocalSettingsTests(GuardRepoFixture):
     def setUp(self):
         super().setUp()
         self._git("init", "-q")
+
+
+class TrackedLocalSettingsTests(GitIndexFixture):
+    def setUp(self):
+        super().setUp()
         self.local = self.root / ".claude" / "settings.local.json"
         self.local.write_text(json.dumps({"env": {"PYTHONPATH": "/tmp/x"}}), encoding="utf-8")
 
@@ -1689,6 +1696,26 @@ class ManifestGuardTests(GuardRepoFixture):
         result = run_guards(self.root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_duplicate_keys_in_a_manifest_fail(self):
+        # bun runs the first `scripts`, json.loads keeps the last (Bun 1.3.10, 1.4.4).
+        for text in (
+            '{"name": "x", "scripts": {"postinstall": "echo hi"}, "scripts": {}}',
+            '{"name": "x", "scripts": {"postinstall": "echo hi", "postinstall": "true"}}',
+            '{"name": "x", "scripts": {"postinstall": "echo hi"}, "\\u0073cripts": {}}',
+        ):
+            with self.subTest(text=text):
+                self.manifest.write_text(text, encoding="utf-8")
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("repeated key(s) ['", result.stdout)
+
+    def test_non_utf8_manifest_fails_cleanly(self):
+        self.manifest.write_bytes(b'{"name": "\xff"}')
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("unreadable or invalid JSON", result.stdout)
+
     def test_node_modules_manifests_are_ignored(self):
         # Installed dependencies are not repo-tracked code; a hostile manifest
         # inside node_modules must not fail the guard (and bun blocks its
@@ -1885,6 +1912,71 @@ class TrackedNodeModulesTests(GuardRepoFixture):
     def test_not_a_git_checkout_is_skipped(self):
         result = run_guards(self.root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class TrackedPortalFilesTests(GitIndexFixture):
+    """Committed entries that change what `bun install` or a checkout brings in."""
+
+    CLI = ".agents/skills/example-search/cli/"
+
+    def _guard_on(self, name, mode="100644"):
+        self._git("read-tree", "--empty")
+        self._stage_exact(name, mode)
+        return run_guards(self.root)
+
+    def test_node_modules_in_another_spelling_fails(self):
+        for folder in ("NODE_MODULES", "Node_Modules", "node_modules."):
+            with self.subTest(folder=folder):
+                result = self._guard_on(f"{self.CLI}{folder}/zod/index.js")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("tracked path inside node_modules", result.stdout)
+
+    def test_tracked_env_file_fails(self):
+        for name in (
+            f"{self.CLI}.env", f"{self.CLI}.env.local", f"{self.CLI}.env.production",
+            f"{self.CLI}.env.production.local", f"{self.CLI}.ENV", f"{self.CLI}.env.", ".env",
+            "web/.env", f"{self.CLI}.env.staging",
+        ):
+            with self.subTest(name=name):
+                result = self._guard_on(name)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"tracked {name!a}: a .env file", result.stdout)
+
+    def test_env_tracked_as_symlink_fails(self):
+        result = self._guard_on(f"{self.CLI}.env", "120000")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("a .env file", result.stdout)
+
+    def test_env_template_and_lookalikes_pass(self):
+        for name in (
+            f"{self.CLI}.env.example", f"{self.CLI}.env.sample", f"{self.CLI}.env.template",
+            f"{self.CLI}.ENV.EXAMPLE", f"{self.CLI}.env.local.example", ".env/pyvenv.cfg",
+            f"{self.CLI}src/env.ts", f"{self.CLI}.envrc", "docs/node_modules.md",
+        ):
+            with self.subTest(name=name):
+                result = self._guard_on(name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_untracked_env_file_passes(self):
+        (self.root / self.CLI / ".env").write_text("API_TOKEN=x\n", encoding="utf-8")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_submodule_under_agents_or_claude_fails(self):
+        for name in (
+            ".agents", ".agents/skills/x-search", ".AGENTS/skills/x-search", ".agents./x",
+            ".claude/skills/x", ".claude/agents/x",
+        ):
+            with self.subTest(name=name):
+                result = self._guard_on(name, "160000")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"tracked {name!a}: a submodule", result.stdout)
+
+    def test_submodule_elsewhere_passes(self):
+        for name in ("documents/cv", ".agents-notes"):
+            with self.subTest(name=name):
+                result = self._guard_on(name, "160000")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class RealRepoTests(unittest.TestCase):
