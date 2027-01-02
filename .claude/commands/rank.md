@@ -13,7 +13,7 @@ Follow these steps **in order**.
 `$ARGUMENTS` may contain:
 
 - Nothing → rank up to 10 jobs with status `new` or `unreachable` (a fetch that failed on an earlier run, retried) in `job_scraper/seen_jobs.json`
-- A focus area (e.g. `/rank data science`) → rank only jobs whose title or stored fit-notes match the focus
+- A focus area (e.g. `/rank data science`) → rank only jobs whose title, company or stored fit-notes match the focus
 - `--all` → re-rank every job that has not been applied to, including previously ranked ones (useful after the profile changes)
 - `--limit <N>` → maximum number of jobs to score this run (default 10)
 - `--top <N>` → shortlist size (default 5)
@@ -44,7 +44,7 @@ If it reports no candidates, there is nothing to score, but already-ranked jobs 
 python3 tools/rank_state.py sweep --write
 ```
 
-Skip profile loading and Steps 2-4 on this path: no jobs need fetching or scoring. Present a sweep-only Step 5 summary: say "Nothing new to rank", report `swept` with only the `previous_status: "ranked"` count from `newly_expired` in that line, list any `previous_status: "new"` or `"unreachable"` rows from `newly_expired` under Step 5's **Retired before scoring** heading (title, company, stored deadline, and posting URL, with one sentence noting that `/rank --all` re-checks a job whose deadline was extended), list `closing_soon` with deadlines and posting URLs, and report any `unparseable_deadlines` with their portals. Apply rule 6's same reporting and defensive-date rules. Then suggest `/scrape` for fresh postings and stop. An empty candidate batch, including one caused by a focus filter or tracker exclusion, never skips this sweep.
+Skip profile loading and Steps 2-4 on this path: no jobs need fetching or scoring. Present a sweep-only Step 5 summary: say "Nothing new to rank", report `swept` with only the `previous_status: "ranked"` count from `newly_expired` in that line, list any `previous_status: "new"` or `"unreachable"` rows from `newly_expired` under Step 5's **Retired before scoring** heading (title, company, stored deadline, and posting URL, with one sentence noting that `/rank --all <company>` re-checks a job whose deadline was extended; plain `--all` scores only the `--limit` best-fit jobs, so it may never reach a retired one), list `closing_soon` with deadlines and posting URLs, and report any `unparseable_deadlines` with their portals. Apply rule 6's same reporting and defensive-date rules. Then suggest `/scrape` for fresh postings and stop. An empty candidate batch, including one caused by a focus filter or tracker exclusion, never skips this sweep.
 
 Then read the scoring framework and profile **once**:
 - `.claude/skills/job-application-assistant/04-job-evaluation.md`
@@ -172,7 +172,7 @@ The tool also stores the agent's `guard` verdict line as `"guard"` (additive; ab
 
 `apply` prints back exactly the rows Step 5 needs - `ranked`, `vetoed`, `expired`, `unreachable`, `gave_up`, `errors` - so the report is written from its output and `job_scraper/seen_jobs.json` is never re-read to build it. A non-empty `errors` array (an unknown key, a missing score) exits non-zero: report those jobs as unscored rather than presenting a shortlist that quietly dropped them.
 
-Do not modify `job_search_tracker.csv` - that file records applications, and `/rank` never applies. Re-running `/rank` never re-scores an already-`ranked` job unless `--all` says so, so scoring is idempotent. **Rule 6's sweep is the deliberate exception and still runs**: it re-reads stored deadlines for exactly those skipped entries and may retire one to `expired`. That is not a re-score and costs no fetch, and skipping it because the entry was "already ranked" is what would leave a closed posting on the shortlist indefinitely.
+Do not modify `job_search_tracker.csv` - that file records applications, and `/rank` never applies. Re-running `/rank` never re-scores an already-`ranked` job unless `--all` says so, so scoring is idempotent. **Rule 6's sweep is the deliberate exception and still runs**: it re-reads the stored deadline of every `ranked`, `new` or `unreachable` entry this run did not score (Step 1's `past_deadline` entries included) and may retire any of them to `expired`. That is not a re-score and costs no fetch, and skipping it because the entry was "already ranked" is what would leave a closed posting on the shortlist indefinitely.
 
 ---
 
@@ -212,7 +212,7 @@ Swept <S> previously ranked entries (<E> newly expired, <C> closing soon).
 - <Title> at <Company> - expired <date> - [Link](...)
 
 ### Retired before scoring
-Retired on their stored deadline without fetching; run `/rank --all` to re-check a job whose deadline was extended.
+Retired on their stored deadline without fetching; run `/rank --all <company>` to re-check a job whose deadline was extended.
 - <Title> at <Company> - deadline <YYYY-MM-DD> - [Link](...)
 
 ### Couldn't fetch - will retry
@@ -224,7 +224,7 @@ Retired on their stored deadline without fetching; run `/rank --all` to re-check
 
 Rules for the presentation:
 
-- In `Swept <S> previously ranked entries (<E> newly expired, <C> closing soon).`, `<E>` counts only `newly_expired` rows with `previous_status: "ranked"`. List `newly_expired` rows with `previous_status` of `new` or `unreachable` separately under `### Retired before scoring` with their title, company, stored deadline, and clickable posting URL, along with one sentence noting that `/rank --all` re-checks a job whose deadline was extended. Show that heading only when it has rows.
+- In `Swept <S> previously ranked entries (<E> newly expired, <C> closing soon).`, `<E>` counts only `newly_expired` rows with `previous_status: "ranked"`. List `newly_expired` rows with `previous_status` of `new` or `unreachable` separately under `### Retired before scoring` with their title, company, stored deadline, and clickable posting URL, along with one sentence noting that `/rank --all <company>` re-checks a job whose deadline was extended. Name the company in the advice, never plain `/rank --all`: `--all` still scores only the `--limit` best-fit jobs, so on a long list it may never reach a retired one. Show that heading only when it has rows.
 - "Couldn't fetch" lists `apply`'s `unreachable` rows as `attempt <fetch_attempts>` with `last_fetch_error` - never "N/3": a job can pass its third attempt while it waits out the 48-hour floor; "Gave up, check manually" lists its `gave_up` rows. Show either heading only when it has rows. A gave-up job appears there once, on the run that gave up, and is never presented as a closed posting: nothing showed it closed, only that it could not be read (a login wall, for instance).
 
 - Every table and list (shortlist, closing soon, below threshold, excluded, retired before scoring, couldn't fetch, gave up) includes the posting URL as a clickable link - use the `url` in `apply`'s or `sweep`'s output (not the entry's key, which for some portals is a company+title composite rather than the URL), so this never requires an extra lookup. Never drop the link for brevity.

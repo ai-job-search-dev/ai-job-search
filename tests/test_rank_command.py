@@ -695,7 +695,7 @@ class RankStateToolSpec(unittest.TestCase):
         self.assertIn("without `--all`", step1)
         self.assertIn("except under `--all`", step1)
         self.assertIn("Retired before scoring", step1)
-        self.assertIn("`/rank --all`", step1)
+        self.assertIn("`/rank --all <company>`", step1)
         self.assertIn("`past_deadline`", step3)
         self.assertIn("`new` and `unreachable`", step3)
         self.assertIn("`previous_status`", step3)
@@ -704,6 +704,38 @@ class RankStateToolSpec(unittest.TestCase):
         self.assertIn("Retired before scoring", step5)
         self.assertIn('`previous_status: "ranked"`', step5)
         self.assertIn("`/rank --all`", step5)
+
+    def test_retired_job_advice_names_the_company(self):
+        # `--all` still applies `--limit` after the saved-fit order, so with
+        # ten or more better-fit jobs a plain `/rank --all` never fetches a
+        # job the sweep retired. The advice must narrow `--all` to the
+        # retired job's company, in all three places the advice appears.
+        text = COMMAND.read_text(encoding="utf-8")
+        sections = _sections(text)
+        advice = "`/rank --all <company>`"
+        step1 = sections["Step 1: Load State"]
+        empty_branch = step1.partition("If it reports no candidates")[2].partition("Then read")[0]
+        self.assertIn(advice, empty_branch, "the 'Nothing new to rank' summary must name the company")
+        report = sections["Job Ranking - YYYY-MM-DD"]
+        template = report.partition("### Retired before scoring")[2].partition("\n- ")[0]
+        self.assertIn(advice, template, "the 'Retired before scoring' list must name the company")
+        rule = next(line for line in report.splitlines() if "under `### Retired before scoring`" in line)
+        self.assertIn(advice, rule, "the presentation rule must name the company")
+        # The advice only works because --focus also matches the company, so
+        # Step 0 must say so (the tool's own --focus help already does).
+        self.assertIn(
+            "whose title, company or stored fit-notes match the focus",
+            sections["Step 0: Parse Input"],
+        )
+
+    def test_step4_sweep_sentence_covers_unscored_entries(self):
+        # Since #1014 the sweep also reads stored deadlines of `new` and
+        # `unreachable` entries, not only the already-ranked ones Step 4 skips.
+        step4 = _sections(COMMAND.read_text(encoding="utf-8"))["Step 4: Update State"]
+        self.assertNotIn("exactly those skipped entries", step4)
+        exception = step4.partition("deliberate exception")[2].partition("\n")[0]
+        for status in ("`ranked`", "`new`", "`unreachable`"):
+            self.assertIn(status, exception, f"the sweep sentence must cover {status} entries")
 
     def test_tracker_stays_read_only(self):
         step4 = self.sections.get("Step 4: Update State", "")
