@@ -123,6 +123,44 @@ class GuardRepoFixture(unittest.TestCase):
     def write_manifest(self, data, path=None):
         (path or self.manifest).write_text(json.dumps(data))
 
+    # Header shapes that hide a grant from a line-by-line reader. Claude Code 2.1.353
+    # honours the list forms and the quoted and spaced keys; the rest are refused
+    # because YAML may read them differently from this guard.
+    HIDDEN_GRANTS = {
+        "list not indented": "{key}:\n- {tool}",
+        "blank line before the list": "{key}:\n\n  - {tool}",
+        "comment line before the list": "{key}:\n# note\n  - {tool}",
+        "blank line inside the list": "{key}:\n  - Read\n\n  - {tool}",
+        "comment line inside the list": "{key}:\n  - Read\n# note\n  - {tool}",
+        "text after a list": "{key}:\n  - Read\n    {tool}",
+        "list after a value": "{key}: {tool}\n  - Read",
+        "list after a folded value": "{key}: >\n  {tool}\n  - Read",
+        "double-quoted key": '"{key}": {tool}',
+        "single-quoted key": "'{key}': {tool}",
+        "space before the colon": "{key} : {tool}",
+        "flow mapping": "{{{key}: {tool}}}",
+        "explicit key": "? {key}\n: {tool}",
+        "second value for a key": "{key}: {tool}\n{key}: Read",
+        "indented delimiter": "note: >\n  x\n  ---\n{key}: {tool}",
+        "line separator": "{key}: Read\u2028# {tool}",
+        "next-line character": "{key}: Read\x85# {tool}",
+        "lone carriage return": "note: x\r{key}: {tool}",
+    }
+
+    def assert_hidden_grants_fail(self, path, head, key, tool):
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        for label, shape in self.HIDDEN_GRANTS.items():
+            with self.subTest(file=path.name, shape=label):
+                header = f"---\n{head}\n{shape.format(key=key, tool=tool)}\n---\n# x\n"
+                path.write_bytes(header.encode("utf-8"))
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1, "the grant was not reported")
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn(path.name, result.stdout)
+                # Not "no `tools:` key": the guard must see the line, not miss the list.
+                self.assertRegex(result.stdout, rf"frontmatter (line \d+|character)|'{tool}'")
+
 
 class CleanTreeTests(GuardRepoFixture):
     def test_clean_tree_passes(self):
@@ -378,6 +416,77 @@ class SkillGrantGuardTests(GuardRepoFixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn("'Bash'", result.stdout)
 
+    def test_grant_hidden_by_header_layout_fails(self):
+        self.assert_hidden_grants_fail(self.core_skill, "name: example\ndescription: x", "allowed-tools", "Bash")
+        self.assert_hidden_grants_fail(self.command, "description: x", "allowed-tools", "Bash")
+
+    def test_hooks_under_a_quoted_key_fail(self):
+        self.write_skill(self.core_skill, "Read", extra_frontmatter='"hooks":\n  PreToolUse: []\n')
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("frontmatter line", result.stdout)
+
+    def test_unread_header_line_is_named_with_its_line_number(self):
+        self.core_skill.write_text(
+            "---\nname: example\nallowed-tools:\n- Read\n---\n", encoding="utf-8"
+        )
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("frontmatter line 4", result.stdout)
+        self.assertIn("'- Read'", result.stdout)
+
+    def test_command_header_without_a_plain_closing_line_fails(self):
+        # Claude Code still reads these as frontmatter, so "no frontmatter" would
+        # wave the grant through. Skills and agents must have one already.
+        for closing in ("---foo", " ---", ""):
+            with self.subTest(closing=closing):
+                self.command.write_text(
+                    f"---\ndescription: x\nallowed-tools: Bash\n{closing}\n# /example\n", encoding="utf-8"
+                )
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("unterminated frontmatter", result.stdout)
+
+    def test_blank_and_comment_lines_in_a_clean_header_pass(self):
+        self.core_skill.write_text(
+            "---\nname: example\n\n# grants\nallowed-tools:\n\n  - Read\n# note\n  - Grep\n---\n# x\n",
+            encoding="utf-8",
+        )
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_indented_comment_in_a_list_passes(self):
+        self.core_skill.write_text(
+            "---\nname: example\nallowed-tools:\n  # grants\n  - Read\n  # more\n  - Grep\n---\n# x\n",
+            encoding="utf-8",
+        )
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_hash_line_that_is_text_is_not_skipped(self):
+        for opening in ("allowed-tools: >\n  Read,", "allowed-tools:\n  - >\n    Read,", "allowed-tools:\n  - 'Read,"):
+            with self.subTest(opening=opening):
+                self.core_skill.write_text(
+                    f"---\nname: example\n{opening}\n    # x, Bash\n---\n", encoding="utf-8"
+                )
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("# x", result.stdout)
+
+    def test_command_without_a_header_passes(self):
+        for body in ("# /example\nOne.\u2028Two.\n", "-----\n# /example\n"):
+            with self.subTest(body=body):
+                self.command.write_text(body, encoding="utf-8")
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_line_separator_in_the_body_passes(self):
+        self.write_skill(self.core_skill, "Read")
+        with self.core_skill.open("a", encoding="utf-8") as handle:
+            handle.write("One paragraph.\u2028Another line.\n")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_folded_description_does_not_confuse_parser(self):
         # The fixture's description folds across lines that mention Bash, Edit,
         # Write. Only the allowed-tools line counts.
@@ -523,6 +632,35 @@ class AgentGrantGuardTests(GuardRepoFixture):
                 self.write_agent_with(f"permissionMode: {mode}\n")
                 result = run_guards(self.root)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_tool_hidden_by_header_layout_fails(self):
+        self.assert_hidden_grants_fail(self.agent, "name: example\ndescription: x", "tools", "Edit")
+
+    def test_dashes_that_end_the_header_before_tools_fail(self):
+        # Claude Code 2.1.353 stops at the first `---`, even inside a line. The
+        # `tools:` line after it is then lost, and the agent gets every tool.
+        for description in (">\n  Reads postings.\n  ---", "Reads --- postings."):
+            with self.subTest(description=description):
+                self.agent.write_text(
+                    f"---\nname: example\ndescription: {description}\ntools: Read\n---\n", encoding="utf-8"
+                )
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("inside the header", result.stdout)
+
+    def test_second_spelling_of_a_key_fails(self):
+        self.write_agent_with("permissionMode: bypassPermissions\npermission-mode: default\n")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("duplicate key", result.stdout)
+
+    def test_quoted_permission_mode_key_fails(self):
+        for key in ('"permissionMode"', "permissionMode "):
+            with self.subTest(key=key):
+                self.write_agent_with(f"{key}: bypassPermissions\n")
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("frontmatter line", result.stdout)
 
     def test_agent_hooks_and_mcp_servers_fail(self):
         for key in ("hooks", "mcpServers"):
